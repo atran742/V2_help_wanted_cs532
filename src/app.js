@@ -53,7 +53,7 @@
     showHelp: false,
     userForm: { name: "", username: "", password: "", role: "student", dateOfBirth: "", major: "", minor: "" },
     courseForm: { courseNumber: "", title: "", units: "", description: "", departmentCode: "", courseLevel: "lower" },
-    classForm: { courseId: "", scheduleNumber: "", instructorId: "", semesterStart: "", semesterEnd: "", meetingTime: "", location: "", capacity: "" },
+    classForm: { courseId: "", scheduleNumber: "", instructorId: "", semesterStart: "", semesterEnd: "", meetingDays: [], meetingStart: "", meetingEnd: "", location: "", capacity: "" },
     academicSetup: {},
     resetUser: "",
     resetPassword: "",
@@ -533,7 +533,9 @@ function field(
           <label class="form-field"><span>Instructor</span><select name="instructorId" data-change="offering-instructor"><option value="">Unassigned</option>${state.faculty.map((item) => `<option value="${item.id}" ${classForm.instructorId === item.id ? "selected" : ""}>${escapeHtml(item.name)} · ${item.id}</option>`).join("")}</select></label>
           ${field("Semester start", classForm.semesterStart, "semesterStart", "date", true)}
           ${field("Semester end", classForm.semesterEnd, "semesterEnd", "date", true)}
-          ${field("Meeting time", classForm.meetingTime, "meetingTime", "text", true)}
+          <fieldset class="form-field day-picker"><legend>Meeting days <em>Required</em></legend><div class="day-options">${[["M", "Mon"], ["T", "Tue"], ["W", "Wed"], ["R", "Thu"], ["F", "Fri"], ["S", "Sat"]].map(([code, label]) => `<label class="day-option"><input type="checkbox" name="meetingDays" value="${code}" ${(classForm.meetingDays || []).includes(code) ? "checked" : ""}><span>${label}</span></label>`).join("")}</div></fieldset>
+          ${field("Start time", classForm.meetingStart, "meetingStart", "time", true)}
+          ${field("End time", classForm.meetingEnd, "meetingEnd", "time", true)}
           ${field("Location", classForm.location, "location", "text", true)}
           <label class="form-field"><span>Capacity <em>Required</em></span><input name="capacity" type="number" min="0" step="1" value="${escapeHtml(classForm.capacity)}" required></label>
           <button class="button button-primary" ${state.courses.length ? "" : "disabled"}>Add offering</button>
@@ -928,7 +930,13 @@ function renderContextHelp() {
           : "Select a department and enter a 3-digit number";
       }
     }
-    if (target.closest("[data-form='new-class']")) ui.classForm[target.name] = target.value;
+    if (target.closest("[data-form='new-class']")) {
+      if (target.name === "meetingDays") {
+        const days = new Set(ui.classForm.meetingDays || []);
+        if (target.checked) days.add(target.value); else days.delete(target.value);
+        ui.classForm.meetingDays = ["M", "T", "W", "R", "F", "S"].filter((code) => days.has(code));
+      } else ui.classForm[target.name] = target.value;
+    }
     const setupForm = target.closest("form[data-form^='setup-']");
     if (setupForm) {
       ui.academicSetup[setupForm.dataset.form] ||= {};
@@ -1105,22 +1113,25 @@ function renderContextHelp() {
         ui.courseForm = { courseNumber: "", title: "", units: "", description: "", departmentCode: "", courseLevel: "lower" };
       }
     } else if (form.dataset.form === "new-class") {
+      const meetingDays = ["M", "T", "W", "R", "F", "S"].filter((code) => [...form.querySelectorAll("input[name='meetingDays']:checked")].some((box) => box.value === code));
       if (!values.courseId || !values.scheduleNumber?.trim() || !values.semesterStart || !values.semesterEnd ||
-        !values.meetingTime?.trim() || !values.location?.trim() || values.capacity === "") {
-        return showToast("Course, schedule number, semester dates, meeting time, location, and capacity are required.", "error");
+        !meetingDays.length || !values.meetingStart || !values.meetingEnd || !values.location?.trim() || values.capacity === "") {
+        return showToast("Course, schedule number, semester dates, meeting days, start and end time, location, and capacity are required.", "error");
       }
+      if (values.meetingEnd <= values.meetingStart) return showToast("The class end time must be later than its start time.", "error");
+      const meetingTime = `${meetingDays.join("")} ${values.meetingStart}-${values.meetingEnd}`;
       const saved = await persist(`Added offering ${values.scheduleNumber}`, () => window.SignMeUpApi.createClassOffering({
         courseId: values.courseId,
         scheduleNumber: values.scheduleNumber.trim(),
         instructorId: values.instructorId || "",
         semesterStart: values.semesterStart,
         semesterEnd: values.semesterEnd,
-        meetingTime: values.meetingTime.trim(),
+        meetingTime,
         location: values.location.trim(),
         capacity: values.capacity,
       }, session.token));
       if (saved) {
-        ui.classForm = { courseId: "", scheduleNumber: "", instructorId: "", semesterStart: "", semesterEnd: "", meetingTime: "", location: "", capacity: "" };
+        ui.classForm = { courseId: "", scheduleNumber: "", instructorId: "", semesterStart: "", semesterEnd: "", meetingDays: [], meetingStart: "", meetingEnd: "", location: "", capacity: "" };
       }
     } else if (form.dataset.form.startsWith("setup-")) {
       await saveAcademicSetup(form.dataset.form, values);

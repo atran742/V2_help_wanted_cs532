@@ -1891,3 +1891,30 @@ td small {
     margin: 0.6in;
   }
 }
+.day-picker {
+  border: none;
+  margin: 0;
+  padding: 0;
+}
+
+.day-picker legend {
+  color: #3a3b43;
+  font-size: 11px;
+  font-weight: 750;
+  margin: 0 0 6px;
+  padding: 0;
+}
+
+.day-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.day-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 500;
+}
