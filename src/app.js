@@ -126,6 +126,14 @@ function field(
     return `<div class="empty-state"><div class="empty-icon">◌</div><h3>${title}</h3><p>${text}</p></div>`;
   }
 
+  const PHONE_ERROR = "Telephone numbers need 10 to 15 digits and may include spaces, dashes, dots, parentheses or a leading +. Example: (619) 555-0102.";
+  function validPhone(value) {
+    const text = String(value || "").trim();
+    if (!text) return true;
+    const digits = text.replace(/\D/g, "");
+    return /^\+?[\d\s().-]+$/.test(text) && digits.length >= 10 && digits.length <= 15;
+  }
+
   function activeRole() {
     return session.previewRole || session.role;
   }
@@ -345,7 +353,7 @@ function field(
     description: "The student's name used for identification and academic records."
   }
 )}
-      ${field("Telephone", draft.telephone ?? student.telephone, "telephone")}${field("Address", draft.address ?? student.address, "address")}
+      ${field("Telephone", draft.telephone ?? student.telephone, "telephone", "tel")}${field("Address", draft.address ?? student.address, "address")}
       ${field(
   "Date of Birth",
   draft.dateOfBirth ?? student.dateOfBirth,
@@ -601,7 +609,7 @@ function field(
         ${panel("Major catalog", `${form("setup-major", `${input("setup-major", "majorId", "Major ID", "text", 'maxlength="30"')}${input("setup-major", "majorTitle", "Major title", "text", 'maxlength="160"')}${select("setup-major", "departmentCode", "Department", departmentOptions)}${input("setup-major", "requiredUnits", "Required units", "number", 'min="1" step="1"')}`, "Add major")}${table(["ID", "Major", "Department", "Required units"], state.majors.map((major) => [major.id, major.title, major.department, major.requiredUnits]), "No majors.")}`, "Degree catalog")}
         ${panel("Major course requirements", `${form("setup-major-course", `${select("setup-major-course", "majorId", "Major", majorOptions)}${select("setup-major-course", "courseId", "Course", courseOptions)}<label class="form-field"><span>Requirement type <em>Required</em></span><select name="courseType" required><option value="required" ${formValue("setup-major-course", "courseType") !== "elective" ? "selected" : ""}>Required</option><option value="elective" ${formValue("setup-major-course", "courseType") === "elective" ? "selected" : ""}>Elective</option></select></label>`, "Add major course")}${table(["Major", "Course", "Type"], majorCourses, "No major course requirements.")}`, "Degree structure")}
         ${panel("Major advisors", `${form("setup-major-advisor", `${select("setup-major-advisor", "majorId", "Major", majorOptions)}${select("setup-major-advisor", "employeeNumber", "Advisor account", advisorOptions)}`, "Assign advisor")}${table(["Major", "Advisor"], majorAdvisors, "No major advisors assigned.")}`, "Advisor access")}
-        ${panel("Faculty profiles", `${form("setup-faculty", `${select("setup-faculty", "facultyId", "Faculty account", facultyAccountOptions)}${input("setup-faculty", "name", "Display name", "text", 'maxlength="200"')}${input("setup-faculty", "positionTitle", "Position title", "text", 'maxlength="160"')}${select("setup-faculty", "assignedDepartment", "Assigned department", departmentOptions)}${input("setup-faculty", "officeTelephone", "Office telephone", "text", 'maxlength="40"')}${input("setup-faculty", "officeNumber", "Office number", "text", 'maxlength="80"')}${input("setup-faculty", "officeHours", "Office hours", "text", 'maxlength="160"')}`, "Add faculty profile")}${table(["Faculty", "Title", "Department"], state.faculty.map((faculty) => [faculty.name, faculty.position, faculty.department]), "No faculty profiles. Create a faculty account first.")}`, "Faculty directory")}
+        ${panel("Faculty profiles", `${form("setup-faculty", `${select("setup-faculty", "facultyId", "Faculty account", facultyAccountOptions)}${input("setup-faculty", "name", "Display name", "text", 'maxlength="200"')}${input("setup-faculty", "positionTitle", "Position title", "text", 'maxlength="160"')}${select("setup-faculty", "assignedDepartment", "Assigned department", departmentOptions)}${input("setup-faculty", "officeTelephone", "Office telephone", "tel", 'maxlength="40"')}${input("setup-faculty", "officeNumber", "Office number", "text", 'maxlength="80"')}${input("setup-faculty", "officeHours", "Office hours", "text", 'maxlength="160"')}`, "Add faculty profile")}${table(["Faculty", "Title", "Department"], state.faculty.map((faculty) => [faculty.name, faculty.position, faculty.department]), "No faculty profiles. Create a faculty account first.")}`, "Faculty directory")}
         ${panel("Faculty teaching departments", `${form("setup-teaching-department", `${select("setup-teaching-department", "facultyId", "Faculty", facultyOptions)}${select("setup-teaching-department", "departmentCode", "Department", departmentOptions)}`, "Add teaching department")}${table(["Faculty", "Department"], teachingDepartments, "No teaching departments assigned.")}`, "Department assignments")}
         ${panel("Qualified faculty", `${form("setup-qualified-faculty", `${select("setup-qualified-faculty", "facultyId", "Faculty", facultyOptions)}${select("setup-qualified-faculty", "courseId", "Course", courseOptions)}`, "Qualify faculty")}${table(["Faculty", "Course"], qualifiedFaculty, "No faculty course qualifications.")}`, "Course assignments")}
         ${panel("Transcript entries", `${form("setup-transcript", `${select("setup-transcript", "studentId", "Student", studentOptions)}${select("setup-transcript", "courseId", "Course", courseOptions)}${input("setup-transcript", "semesterCompleted", "Semester completed", "text", 'maxlength="60"')}${input("setup-transcript", "grade", "Grade", "text", 'maxlength="10"')}`, "Add transcript entry")}${table(["Student", "Course", "Semester", "Grade"], transcriptRows, "No transcript entries.")}`, "Completed coursework")}
@@ -611,6 +619,7 @@ function field(
   }
 
   async function saveAcademicSetup(formName, values) {
+    if (formName === "setup-faculty" && !validPhone(values.officeTelephone)) return showToast(PHONE_ERROR, "error");
     const operations = {
       "setup-department": [
         `Added department ${values.departmentCode}`,
@@ -1036,6 +1045,7 @@ function renderContextHelp() {
     } else if (form.dataset.form === "record") {
       const student = studentById(state, ui.recordStudent || activeStudentId());
       if (!student || !values.name?.trim() || !values.major?.trim()) return showToast("Student name and major are required.", "error");
+      if (!validPhone(values.telephone)) return showToast(PHONE_ERROR, "error");
       const saved = await persist(`Updated student record ${student.id}`, () => window.SignMeUpApi.updateStudent(student.id, {
         name: values.name.trim(),
         telephone: values.telephone,
