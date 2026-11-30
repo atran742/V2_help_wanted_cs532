@@ -36,6 +36,7 @@
     recordDraft: {},
     noteDraft: "",
     showRecordReport: false,
+    showGradeSheet: false,
     recordReportDetails: true,
     recordReportScope: "all",
     majorTab: "catalog",
@@ -124,6 +125,14 @@ function field(
 
   function empty(title, text) {
     return `<div class="empty-state"><div class="empty-icon">◌</div><h3>${title}</h3><p>${text}</p></div>`;
+  }
+
+  const PHONE_ERROR = "Telephone numbers need 10 to 15 digits and may include spaces, dashes, dots, parentheses or a leading +. Example: (619) 555-0102.";
+  function validPhone(value) {
+    const text = String(value || "").trim();
+    if (!text) return true;
+    const digits = text.replace(/\D/g, "");
+    return /^\+?[\d\s().-]+$/.test(text) && digits.length >= 10 && digits.length <= 15;
   }
 
   function activeRole() {
@@ -284,7 +293,7 @@ function field(
       ? `<div class="activity-list">${state.auditLog.slice(0, 6).map((item) => `<div class="activity-row"><span class="activity-icon">✓</span><div><strong>${escapeHtml(item.action)}</strong><small>${escapeHtml(item.userId)} · ${dateTime(item.at)}</small></div></div>`).join("")}</div>`
       : empty("No activity yet", "Actions you take in this session will appear here.");
     return `<div class="page-stack"><div class="welcome-row"><div><p class="eyebrow">${new Date().toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" })}</p><h2>Good morning, ${escapeHtml(user.name.split(" ")[0])}.</h2><p class="muted">Your ${escapeHtml(ROLE_LABELS[activeRole()].toLowerCase())} workspace is ready.</p></div><div class="welcome-actions">${button("Print this display", "print", "secondary")}${button("Reload database data", "refresh-data", "ghost")}</div></div>
-      <div class="metric-grid"><div class="metric-card metric-maroon"><span>Registered courses</span><strong>${student?.currentEnrollment.length ?? 0}</strong><small>${student ? `${student.currentEnrollment.reduce((sum, item) => sum + item.units, 0)} credits this term` : "Shared workspace"}</small></div><div class="metric-card metric-blue"><span>Available seats</span><strong>${seats}</strong><small>Across all departments</small></div><div class="metric-card metric-green"><span>Student GPA</span><strong>${student ? calculateGpa(student) : "—"}</strong><small>Current calculated GPA</small></div><div class="metric-card metric-gold"><span>Audit events</span><strong>${state.auditLog.length}</strong><small>Logged workspace actions</small></div></div>
+      <div class="metric-grid">${activeRole() === "student" ? `<div class="metric-card metric-maroon"><span>Registered courses</span><strong>${student?.currentEnrollment.length ?? 0}</strong><small>${student ? `${student.currentEnrollment.reduce((sum, item) => sum + item.units, 0)} credits this term` : "Shared workspace"}</small></div>` : `<div class="metric-card metric-maroon"><span>Students</span><strong>${state.students.length}</strong><small>Student records on file</small></div>`}<div class="metric-card metric-blue"><span>Available seats</span><strong>${seats}</strong><small>Across all departments</small></div>${activeRole() === "student" ? `<div class="metric-card metric-green"><span>Student GPA</span><strong>${student ? calculateGpa(student) : "—"}</strong><small>Current calculated GPA</small></div>` : `<div class="metric-card metric-green"><span>Course offerings</span><strong>${(state.classOfferings || []).length}</strong><small>Scheduled class sections</small></div>`}<div class="metric-card metric-gold"><span>Audit events</span><strong>${state.auditLog.length}</strong><small>Logged workspace actions</small></div></div>
       <div class="dashboard-grid">${panel("Start with a task", `<div class="quick-action-grid">${quick.map(([id, title, description]) => `<button type="button" class="quick-action" data-action="navigate" data-page="${id}"><span class="quick-arrow">↗</span><strong>${title}</strong><span>${description}</span></button>`).join("")}</div>`, "Quick access")}
       ${panel("System status", `<div class="status-list"><div><span class="status-dot green"></span> Browser application <strong>Ready</strong></div><div><span class="status-dot green"></span> PostgreSQL API <strong>Connected</strong></div><div><span class="status-dot green"></span> Database writes <strong>Enabled</strong></div></div><p class="panel-footnote">Records and supported changes are stored in PostgreSQL.</p>`, "Operational overview")}</div>
       ${panel("Recent activity", activity, "Audit trail", button("Print", "print", "ghost"))}</div>`;
@@ -345,7 +354,7 @@ function field(
     description: "The student's name used for identification and academic records."
   }
 )}
-      ${field("Telephone", draft.telephone ?? student.telephone, "telephone")}${field("Address", draft.address ?? student.address, "address")}
+      ${field("Telephone", draft.telephone ?? student.telephone, "telephone", "tel")}${field("Address", draft.address ?? student.address, "address")}
       ${field(
   "Date of Birth",
   draft.dateOfBirth ?? student.dateOfBirth,
@@ -459,8 +468,44 @@ function field(
         });
       }
     });
-    const tableRows = rows.map((row) => `<tr><td><strong>${escapeHtml(studentById(state, row.studentId)?.name || row.studentId)}</strong><small>${row.studentId}</small></td><td><select data-change="grade-type" data-class="${row.classId || course.classId}" data-student="${row.studentId}" data-course="${course.id}">${["letter", "credit/no credit", "audit"].map((type) => `<option ${row.registrationType === type ? "selected" : ""}>${type}</option>`).join("")}</select></td><td><select data-change="grade-value" data-class="${row.classId || course.classId}" data-student="${row.studentId}" data-course="${course.id}"><option value="">Select</option>${(row.registrationType === "letter" ? ["A", "B", "C", "D", "F"] : row.registrationType === "credit/no credit" ? ["CR", "NC"] : ["AU"]).map((grade) => `<option ${row.grade === grade ? "selected" : ""}>${grade}</option>`).join("")}</select></td><td><input data-input="grade-note" data-class="${row.classId || course.classId}" data-student="${row.studentId}" data-course="${course.id}" value="${escapeHtml(row.note || "")}" placeholder="Optional note"></td><td><small>${row.updatedAt ? dateTime(row.updatedAt) : "Not entered"}<br>${escapeHtml(row.updatedBy || "—")}</small></td><td><button type="button" class="button button-primary button-sm" data-action="save-grade" data-class="${row.classId || course.classId}" data-student="${row.studentId}" data-course="${course.id}" ${row.grade && canSaveGrades ? "" : "disabled"}>Save</button></td></tr>`).join("");
-    return `<div class="page-stack"><div class="intro-row"><div><p class="eyebrow">GRADE subsystem</p><h2>Maintain course grades</h2><p class="muted">Enter a letter, credit/no credit, or audit grade, and keep notes on updates.</p></div><div class="legend">${status(gradePeriodLabel, canSaveGrades ? "success" : "warning")}${button("Print grade sheet", "print", "secondary")}</div></div>${panel("Course selection", `<div class="filter-row"><label class="inline-select">Course <select data-change="grade-course">${courses.map((item) => `<option value="${item.id}" ${item.id === course.id ? "selected" : ""}>${item.id} · ${escapeHtml(item.title)}</option>`).join("")}</select></label>${status(`${course.department} · ${course.schedule} · ${course.units} units`, "info")}</div>`, "Primary instructor access")}${panel("Student grade sheet", `<div class="table-wrap"><table class="grades-table"><thead><tr><th>Student</th><th>Registration type</th><th>Grade</th><th>Student note</th><th>Last update</th><th></th></tr></thead><tbody>${tableRows}</tbody></table></div>${rows.length ? "" : empty("No enrolled students", "Students registered for this course will appear here.")}`, `${course.id} · ${escapeHtml(course.instructor)}`)}<div class="two-column-layout">${panel("General course comment", `<textarea data-input="grade-comment" data-focus="grade-comment">${escapeHtml(ui.gradeComment ?? record.generalComment)}</textarea>${button("Save comment", "save-comment")}`, "Not linked to a student")}${panel("Grade access rules", "<ul class=\"rule-list\"><li>Faculty grade updates are allowed only after the class semester ends.</li><li>Administrators have special update privileges.</li><li>Every update stores the updater and timestamp.</li><li>Student notes stay separate from the general comment.</li></ul>", "CG04")}</div></div>`;
+    const offering = (state.classOfferings || []).find((item) => item.id === course.classId);
+    const departmentName = state.departments?.[course.department];
+    const heldDates = offering?.semesterStart && offering?.semesterEnd ? `${offering.semesterStart} – ${offering.semesterEnd}` : "";
+    const sheetRows = rows.map((row) => `<tr><td>${escapeHtml(studentById(state, row.studentId)?.name || row.studentId)}</td><td>${escapeHtml(row.studentId)}</td><td>${escapeHtml(row.registrationType || "letter")}</td><td>${escapeHtml(row.grade || "Not entered")}</td></tr>`).join("");
+    const gradeSheet = ui.showGradeSheet ? `<div class="report-preview-overlay"><div class="report-preview-window"><div class="report-toolbar"><div><p class="eyebrow">GRADE subsystem</p><h2>Grade Sheet</h2><p class="muted">${course.id} · ${escapeHtml(course.title)}</p></div>${button("Close", "close-grade-sheet", "ghost")}</div><div class="report-document"><h2>Grade Sheet: ${course.id} · ${escapeHtml(course.title)}</h2><div class="record-summary">${info("Course ID", course.id)}${info("Department", departmentName ? `${course.department} · ${departmentName}` : course.department || "Not provided")}${info("Schedule number", offering?.scheduleNumber || "Not provided")}${info("Days and time", course.schedule || "Not provided")}${info("Semester dates", heldDates || "Not provided")}${info("Instructor", course.instructor || "Not assigned")}${info("Units", String(course.units ?? ""))}</div><table><thead><tr><th>Student</th><th>Student ID</th><th>Registration type</th><th>Grade</th></tr></thead><tbody>${sheetRows || '<tr><td colspan="4">No students are enrolled in this course.</td></tr>'}</tbody></table><p class="muted small">Generated ${dateTime(new Date().toISOString())}</p></div><div class="report-preview-actions">${button("Close Preview", "close-grade-sheet", "secondary")}${button("Print Grade Sheet", "print")}</div></div></div>` : "";
+    const statsFor = (courseList) => {
+      const courseIds = new Set(courseList.map((item) => item.id));
+      const classIds = new Set((state.classOfferings || []).filter((item) => courseIds.has(item.courseId)).map((item) => item.id));
+      const records = new Map();
+      courseList.forEach((item) => (state.grades[item.id]?.students || []).forEach((row) => records.set(`${row.classId}|${row.studentId}`, row.grade || "")));
+      state.students.forEach((student) => (student.currentEnrollment || []).forEach((item) => {
+        const key = `${item.classId}|${student.id}`;
+        if (classIds.has(item.classId) && !records.has(key)) records.set(key, "");
+      }));
+      const grades = [...records.values()];
+      const letters = grades.filter((grade) => gradePoints(grade) !== null);
+      const percent = (letter) => letters.length ? `${Math.round((100 * letters.filter((grade) => grade === letter).length) / letters.length)}%` : "—";
+      return {
+        registered: grades.length,
+        passing: grades.filter((grade) => ["A", "B", "C", "CR"].includes(grade)).length,
+        average: letters.length ? (letters.reduce((sum, grade) => sum + gradePoints(grade), 0) / letters.length).toFixed(2) : "—",
+        percent,
+      };
+    };
+    const statScopes = [
+      ["This course", statsFor([course])],
+      [`Department (${course.department || "—"})`, statsFor(state.courses.filter((item) => item.department === course.department))],
+      ["University", statsFor(state.courses)],
+    ];
+    const statRow = (label, value) => `<tr><td>${label}</td>${statScopes.map(([, stats]) => `<td>${escapeHtml(String(value(stats)))}</td>`).join("")}</tr>`;
+    const statsPanel = panel("Grade statistics", `<div class="table-wrap"><table><thead><tr><th>Statistic</th>${statScopes.map(([label]) => `<th>${escapeHtml(label)}</th>`).join("")}</tr></thead><tbody>${statRow("Registered students", (stats) => stats.registered)}${statRow("Completed with a passing grade (A–C or CR)", (stats) => stats.passing)}${statRow("Average grade (A–F, 4.0 scale)", (stats) => stats.average)}${["A", "B", "C", "D", "F"].map((letter) => statRow(`Received ${letter} (of letter grades)`, (stats) => stats.percent(letter))).join("")}</tbody></table></div>`, "CG07–CG09");
+    const updaterName = (userId) => !userId ? "—"
+      : (state.faculty || []).find((person) => person.id === userId)?.name
+        || (state.users || []).find((user) => user.id === userId)?.name
+        || (session?.id === userId ? session.name : `Account ${userId}`);
+    const changedByOther = (row) => Boolean(row.updatedBy && course.instructorId && row.updatedBy !== course.instructorId);
+    const tableRows = rows.map((row) => `<tr><td><strong>${escapeHtml(studentById(state, row.studentId)?.name || row.studentId)}</strong><small>${row.studentId}</small></td><td><select data-change="grade-type" data-class="${row.classId || course.classId}" data-student="${row.studentId}" data-course="${course.id}">${["letter", "credit/no credit", "audit"].map((type) => `<option ${row.registrationType === type ? "selected" : ""}>${type}</option>`).join("")}</select></td><td><select data-change="grade-value" data-class="${row.classId || course.classId}" data-student="${row.studentId}" data-course="${course.id}"><option value="">Select</option>${(row.registrationType === "letter" ? ["A", "B", "C", "D", "F"] : row.registrationType === "credit/no credit" ? ["CR", "NC"] : ["AU"]).map((grade) => `<option ${row.grade === grade ? "selected" : ""}>${grade}</option>`).join("")}</select></td><td><input data-input="grade-note" data-class="${row.classId || course.classId}" data-student="${row.studentId}" data-course="${course.id}" value="${escapeHtml(row.note || "")}" placeholder="Optional note"></td><td><small>${row.updatedAt ? dateTime(row.updatedAt) : "Not entered"}<br>${escapeHtml(updaterName(row.updatedBy))}</small>${changedByOther(row) ? status("Not the instructor", "warning") : ""}</td><td><button type="button" class="button button-primary button-sm" data-action="save-grade" data-class="${row.classId || course.classId}" data-student="${row.studentId}" data-course="${course.id}" ${row.grade && canSaveGrades ? "" : "disabled"}>Save</button></td></tr>`).join("");
+    return `<div class="page-stack"><div class="intro-row"><div><p class="eyebrow">GRADE subsystem</p><h2>Maintain course grades</h2><p class="muted">Enter a letter, credit/no credit, or audit grade, and keep notes on updates.</p></div><div class="legend">${status(gradePeriodLabel, canSaveGrades ? "success" : "warning")}${button("Print grade sheet", "open-grade-sheet", "secondary")}</div></div>${panel("Course selection", `<div class="filter-row"><label class="inline-select">Course <select data-change="grade-course">${courses.map((item) => `<option value="${item.id}" ${item.id === course.id ? "selected" : ""}>${item.id} · ${escapeHtml(item.title)}</option>`).join("")}</select></label>${status(`${course.department} · ${course.schedule} · ${course.units} units`, "info")}</div>`, "Primary instructor access")}${panel("Student grade sheet", `<div class="table-wrap"><table class="grades-table"><thead><tr><th>Student</th><th>Registration type</th><th>Grade</th><th>Student note</th><th>Last update</th><th></th></tr></thead><tbody>${tableRows}</tbody></table></div>${rows.length ? "" : empty("No enrolled students", "Students registered for this course will appear here.")}`, `${course.id} · ${escapeHtml(course.instructor)}`)}<div class="two-column-layout">${panel("General course comment", `<textarea data-input="grade-comment" data-focus="grade-comment">${escapeHtml(ui.gradeComment ?? record.generalComment)}</textarea>${button("Save comment", "save-comment")}`, "Not linked to a student")}${panel("Grade access rules", "<ul class=\"rule-list\"><li>Faculty grade updates are allowed only after the class semester ends.</li><li>Administrators have special update privileges.</li><li>Every update stores the updater and timestamp.</li><li>Student notes stay separate from the general comment.</li></ul>", "CG04")}</div>${statsPanel}${gradeSheet}</div>`;
   }
 
   function renderReports() {
@@ -603,7 +648,7 @@ function field(
         ${panel("Major catalog", `${form("setup-major", `${input("setup-major", "majorId", "Major ID", "text", 'maxlength="30"')}${input("setup-major", "majorTitle", "Major title", "text", 'maxlength="160"')}${select("setup-major", "departmentCode", "Department", departmentOptions)}${input("setup-major", "requiredUnits", "Required units", "number", 'min="1" step="1"')}`, "Add major")}${table(["ID", "Major", "Department", "Required units"], state.majors.map((major) => [major.id, major.title, major.department, major.requiredUnits]), "No majors.")}`, "Degree catalog")}
         ${panel("Major course requirements", `${form("setup-major-course", `${select("setup-major-course", "majorId", "Major", majorOptions)}${select("setup-major-course", "courseId", "Course", courseOptions)}<label class="form-field"><span>Requirement type <em>Required</em></span><select name="courseType" required><option value="required" ${formValue("setup-major-course", "courseType") !== "elective" ? "selected" : ""}>Required</option><option value="elective" ${formValue("setup-major-course", "courseType") === "elective" ? "selected" : ""}>Elective</option></select></label>`, "Add major course")}${table(["Major", "Course", "Type"], majorCourses, "No major course requirements.")}`, "Degree structure")}
         ${panel("Major advisors", `${form("setup-major-advisor", `${select("setup-major-advisor", "majorId", "Major", majorOptions)}${select("setup-major-advisor", "employeeNumber", "Advisor account", advisorOptions)}`, "Assign advisor")}${table(["Major", "Advisor"], majorAdvisors, "No major advisors assigned.")}`, "Advisor access")}
-        ${panel("Faculty profiles", `${form("setup-faculty", `${select("setup-faculty", "facultyId", "Faculty account", facultyAccountOptions)}${input("setup-faculty", "name", "Display name", "text", 'maxlength="200"')}${input("setup-faculty", "positionTitle", "Position title", "text", 'maxlength="160"')}${select("setup-faculty", "assignedDepartment", "Assigned department", departmentOptions)}${input("setup-faculty", "officeTelephone", "Office telephone", "text", 'maxlength="40"')}${input("setup-faculty", "officeNumber", "Office number", "text", 'maxlength="80"')}${input("setup-faculty", "officeHours", "Office hours", "text", 'maxlength="160"')}`, "Add faculty profile")}${table(["Faculty", "Title", "Department"], state.faculty.map((faculty) => [faculty.name, faculty.position, faculty.department]), "No faculty profiles. Create a faculty account first.")}`, "Faculty directory")}
+        ${panel("Faculty profiles", `${form("setup-faculty", `${select("setup-faculty", "facultyId", "Faculty account", facultyAccountOptions)}${input("setup-faculty", "name", "Display name", "text", 'maxlength="200"')}${input("setup-faculty", "positionTitle", "Position title", "text", 'maxlength="160"')}${select("setup-faculty", "assignedDepartment", "Assigned department", departmentOptions)}${input("setup-faculty", "officeTelephone", "Office telephone", "tel", 'maxlength="40"')}${input("setup-faculty", "officeNumber", "Office number", "text", 'maxlength="80"')}${input("setup-faculty", "officeHours", "Office hours", "text", 'maxlength="160"')}`, "Add faculty profile")}${table(["Faculty", "Title", "Department"], state.faculty.map((faculty) => [faculty.name, faculty.position, faculty.department]), "No faculty profiles. Create a faculty account first.")}`, "Faculty directory")}
         ${panel("Faculty teaching departments", `${form("setup-teaching-department", `${select("setup-teaching-department", "facultyId", "Faculty", facultyOptions)}${select("setup-teaching-department", "departmentCode", "Department", departmentOptions)}`, "Add teaching department")}${table(["Faculty", "Department"], teachingDepartments, "No teaching departments assigned.")}`, "Department assignments")}
         ${panel("Qualified faculty", `${form("setup-qualified-faculty", `${select("setup-qualified-faculty", "facultyId", "Faculty", facultyOptions)}${select("setup-qualified-faculty", "courseId", "Course", courseOptions)}`, "Qualify faculty")}${table(["Faculty", "Course"], qualifiedFaculty, "No faculty course qualifications.")}`, "Course assignments")}
         ${panel("Transcript entries", `${form("setup-transcript", `${select("setup-transcript", "studentId", "Student", studentOptions)}${select("setup-transcript", "courseId", "Course", courseOptions)}${input("setup-transcript", "semesterCompleted", "Semester completed", "text", 'maxlength="60"')}${input("setup-transcript", "grade", "Grade", "text", 'maxlength="10"')}`, "Add transcript entry")}${table(["Student", "Course", "Semester", "Grade"], transcriptRows, "No transcript entries.")}`, "Completed coursework")}
@@ -613,6 +658,7 @@ function field(
   }
 
   async function saveAcademicSetup(formName, values) {
+    if (formName === "setup-faculty" && !validPhone(values.officeTelephone)) return showToast(PHONE_ERROR, "error");
     const operations = {
       "setup-department": [
         `Added department ${values.departmentCode}`,
@@ -1044,6 +1090,7 @@ function renderContextHelp() {
     } else if (form.dataset.form === "record") {
       const student = studentById(state, ui.recordStudent || activeStudentId());
       if (!student || !values.name?.trim() || !values.major?.trim()) return showToast("Student name and major are required.", "error");
+      if (!validPhone(values.telephone)) return showToast(PHONE_ERROR, "error");
       const saved = await persist(`Updated student record ${student.id}`, () => window.SignMeUpApi.updateStudent(student.id, {
         name: values.name.trim(),
         telephone: values.telephone,
@@ -1204,6 +1251,8 @@ root.addEventListener("focusin", (event) => {
       return;
     }
     else if (action === "open-record-report") ui.showRecordReport = true;
+    else if (action === "open-grade-sheet") ui.showGradeSheet = true;
+    else if (action === "close-grade-sheet") ui.showGradeSheet = false;
     else if (action === "close-record-report") ui.showRecordReport = false;
     else if (action === "generate-reg-report") ui.regGenerated = true;
     else if (action === "close-reg-report") ui.regGenerated = false;
