@@ -53,7 +53,7 @@
     reportDepartment: "CS",
     reportCourse: "",
     showHelp: false,
-    userForm: { name: "", username: "", password: "", role: "student", dateOfBirth: "", major: "", minor: "" },
+    userForm: { firstName: "", middleName: "", lastName: "", username: "", password: "", role: "student", dateOfBirth: "", major: "", minor: "" },
     courseForm: { courseNumber: "", title: "", units: "", description: "", departmentCode: "", courseLevel: "lower" },
     classForm: { courseId: "", instructorId: "", semesterStart: "", semesterEnd: "", meetingDays: [], meetingStart: "", meetingEnd: "", location: "", capacity: "" },
     academicSetup: {},
@@ -146,6 +146,10 @@ function field(
 
   function activeRole() {
     return session.previewRole || session.role;
+  }
+
+  function canAccessRegistration() {
+    return session?.role === "student" && activeRole() === "student";
   }
 
   function currentUser() {
@@ -248,7 +252,9 @@ function field(
   function renderShell() {
     const user = currentUser();
     const role = activeRole();
-    const nav = NAV_ITEMS.filter((item) => item.roles.includes(role));
+    const nav = NAV_ITEMS.filter((item) =>
+      item.roles.includes(role) && (item.id !== "registration" || canAccessRegistration()),
+    );
     const active = nav.find((item) => item.id === page);
     if (!active) page = "dashboard";
     const currentPage = nav.find((item) => item.id === page) || nav[0];
@@ -277,7 +283,10 @@ function field(
 
   function renderPage() {
     const navigationItem = NAV_ITEMS.find((item) => item.id === page);
-    if (navigationItem && !navigationItem.roles.includes(activeRole())) {
+    if (navigationItem && (
+      !navigationItem.roles.includes(activeRole()) ||
+      (navigationItem.id === "registration" && !canAccessRegistration())
+    )) {
       page = "dashboard";
     }
     return ({
@@ -297,21 +306,28 @@ function field(
 
   function renderDashboard() {
     const user = currentUser();
+    const role = activeRole();
+    const firstName = user.firstName || user.name?.trim().split(/\s+/)[0] || "";
     const student = studentById(state, activeStudentId());
     const seats = state.courses.reduce((total, item) => total + item.seats, 0);
-    const quick = activeRole() === "student"
+    const quick = canAccessRegistration()
       ? [["registration", "Register for classes", "Browse upcoming offerings and check eligibility."], ["records", "Open my record", "Review courses, notes, and GPA."], ["majors", "View my major plan", "See approved courses and completion status."]]
+      : activeRole() === "student"
+        ? [["records", "Open my record", "Review courses, notes, and GPA."], ["majors", "View my major plan", "See approved courses and completion status."]]
       : activeRole() === "faculty"
         ? [["grades", "Enter course grades", "Review assigned course rosters and submit grades."], ["reports", "Open reports", "Preview and print course and department statistics."], ["faculty", "Search directory", "Find faculty and course information."]]
       : [["records", "Review student records", "Open student information."], ["reports", "Open reports", "Preview and print operational reports."], ["faculty", "Search directory", "Find faculty and course information."]];
     const activity = state.auditLog.length
       ? `<div class="activity-list">${state.auditLog.slice(0, 6).map((item) => `<div class="activity-row"><span class="activity-icon">✓</span><div><strong>${escapeHtml(item.action)}</strong><small>${escapeHtml(item.userId)} · ${dateTime(item.at)}</small></div></div>`).join("")}</div>`
       : empty("No activity yet", "Actions you take in this session will appear here.");
-    return `<div class="page-stack"><div class="welcome-row"><div><p class="eyebrow">${new Date().toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" })}</p><h2>Good morning, ${escapeHtml(user.name.split(" ")[0])}.</h2><p class="muted">Your ${escapeHtml(ROLE_LABELS[activeRole()].toLowerCase())} workspace is ready.</p></div><div class="welcome-actions">${button("Print this display", "print", "secondary")}${button("Reload database data", "refresh-data", "ghost")}</div></div>
-      <div class="metric-grid">${activeRole() === "student" ? `<div class="metric-card metric-maroon"><span>Registered courses</span><strong>${student?.currentEnrollment.length ?? 0}</strong><small>${student ? `${student.currentEnrollment.reduce((sum, item) => sum + item.units, 0)} credits this term` : "Shared workspace"}</small></div>` : `<div class="metric-card metric-maroon"><span>Students</span><strong>${state.students.length}</strong><small>Student records on file</small></div>`}<div class="metric-card metric-blue"><span>Available seats</span><strong>${seats}</strong><small>Across all departments</small></div>${activeRole() === "student" ? `<div class="metric-card metric-green"><span>Student GPA</span><strong>${student ? calculateGpa(student) : "—"}</strong><small>Current calculated GPA</small></div>` : `<div class="metric-card metric-green"><span>Course offerings</span><strong>${(state.classOfferings || []).length}</strong><small>Scheduled class sections</small></div>`}<div class="metric-card metric-gold"><span>Audit events</span><strong>${state.auditLog.length}</strong><small>Logged workspace actions</small></div></div>
+    const metrics = role === "student"
+      ? `<div class="metric-card metric-maroon"><span>Registered courses</span><strong>${student?.currentEnrollment.length ?? 0}</strong><small>${student ? `${student.currentEnrollment.reduce((sum, item) => sum + item.units, 0)} credits this term` : "Shared workspace"}</small></div><div class="metric-card metric-green"><span>Student GPA</span><strong>${student ? calculateGpa(student) : "—"}</strong><small>Current calculated GPA</small></div>`
+      : `<div class="metric-card metric-maroon"><span>Students</span><strong>${state.students.length}</strong><small>Student records on file</small></div><div class="metric-card metric-blue"><span>Available seats</span><strong>${seats}</strong><small>Across all departments</small></div><div class="metric-card metric-green"><span>Course offerings</span><strong>${(state.classOfferings || []).length}</strong><small>Scheduled class sections</small></div><div class="metric-card metric-gold"><span>Audit events</span><strong>${state.auditLog.length}</strong><small>Logged workspace actions</small></div>`;
+    return `<div class="page-stack"><div class="welcome-row"><div><p class="eyebrow">${new Date().toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" })}</p><h2>Good morning, ${escapeHtml(firstName)}.</h2><p class="muted">Your ${escapeHtml(ROLE_LABELS[activeRole()].toLowerCase())} workspace is ready.</p></div><div class="welcome-actions">${button("Print this display", "print", "secondary")}${button("Reload database data", "refresh-data", "ghost")}</div></div>
+      <div class="metric-grid">${metrics}</div>
       <div class="dashboard-grid">${panel("Start with a task", `<div class="quick-action-grid">${quick.map(([id, title, description]) => `<button type="button" class="quick-action" data-action="navigate" data-page="${id}"><span class="quick-arrow">↗</span><strong>${title}</strong><span>${description}</span></button>`).join("")}</div>`, "Quick access")}
       ${panel("System status", `<div class="status-list"><div><span class="status-dot green"></span> Browser application <strong>Ready</strong></div><div><span class="status-dot green"></span> PostgreSQL API <strong>Connected</strong></div><div><span class="status-dot green"></span> Database writes <strong>Enabled</strong></div></div><p class="panel-footnote">Records and supported changes are stored in PostgreSQL.</p>`, "Operational overview")}</div>
-      ${panel("Recent activity", activity, "Audit trail", button("Print", "print", "ghost"))}</div>`;
+      ${role === "student" ? "" : panel("Recent activity", activity, "Audit trail", button("Print", "print", "ghost"))}</div>`;
   }
 
   function renderRegistration() {
@@ -357,18 +373,9 @@ function field(
     const draft = ui.recordDraft;
     const details = ui.editingRecord
       ? `<form data-form="record" class="form-grid">
-      ${field(
-  "Student name",
-  draft.name ?? student.name,
-  "name",
-  "text",
-  true,
-  {
-    required: "Required",
-    requirements: "Enter the student's full name.",
-    description: "The student's name used for identification and academic records."
-  }
-)}
+      ${field("First name", draft.firstName ?? student.firstName, "firstName", "text", true)}
+      ${field("Middle name", draft.middleName ?? student.middleName, "middleName")}
+      ${field("Last name", draft.lastName ?? student.lastName, "lastName", "text", true)}
       ${field("Telephone", draft.telephone ?? student.telephone, "telephone", "tel")}${field("Address", draft.address ?? student.address, "address")}
       ${field(
   "Date of Birth",
@@ -396,7 +403,31 @@ function field(
   function renderMajors() {
     const role = activeRole();
     const major = state.majors.find((item) => item.id === (ui.majorId || state.majors[0]?.id));
-    const studentId = role === "student" ? activeStudentId() : (ui.majorStudent || activeStudentId());
+    const currentAccount = currentUser();
+    const accountIds = new Set([currentAccount.id, currentAccount.accountNumber]
+      .filter(Boolean)
+      .map((value) => String(value).trim().toLowerCase()));
+    const normalize = (value) => String(value || "").trim().toLowerCase();
+    const selectable = role === "student"
+      ? state.students.filter((item) => item.id === activeStudentId())
+      : role === "advisor"
+        ? state.students.filter((item) => {
+          const studentMajor = state.outlines[item.id]?.majorId || item.major;
+          const matchingMajor = state.majors.find((candidate) =>
+            [candidate.id, candidate.title, candidate.department]
+              .some((value) => normalize(value) === normalize(studentMajor)),
+          );
+          return matchingMajor?.advisors.some((advisorId) =>
+            accountIds.has(normalize(advisorId)),
+          );
+        })
+        : state.students;
+    const requestedStudentId = role === "student"
+      ? activeStudentId()
+      : ui.majorStudent || activeStudentId();
+    const studentId = selectable.some((item) => item.id === requestedStudentId)
+      ? requestedStudentId
+      : selectable[0]?.id || "";
     const student = studentById(state, studentId);
     const declaredMinor = state.minors.find((item) =>
       [item.id, item.title, item.department].some((value) =>
@@ -406,12 +437,11 @@ function field(
     const minor = state.minors.find((item) => item.id === ui.minorId) ||
       (ui.minorId ? undefined : declaredMinor || state.minors[0]);
     const outline = state.outlines[studentId];
-    const outlineMajor = state.majors.find((item) => item.id === (outline?.majorId || student?.major));
-    const selectable = role === "student"
-      ? state.students.filter((item) => item.id === activeStudentId())
-      : role === "advisor"
-        ? state.students.filter((item) => state.majors.find((m) => m.id === (state.outlines[item.id]?.majorId || item.major))?.advisors.includes(currentUser().id))
-        : state.students;
+    const outlineMajorValue = outline?.majorId || student?.major;
+    const outlineMajor = state.majors.find((item) =>
+      [item.id, item.title, item.department]
+        .some((value) => normalize(value) === normalize(outlineMajorValue)),
+    );
     const canEdit = role === "admin" || role === "advisor";
     const majorCourseTable = (title, ids) => `<div class="course-table-block"><h3>${title}</h3><div class="table-wrap"><table><thead><tr><th>Course ID</th><th>Course Title</th><th>Units</th></tr></thead><tbody>${ids.map((id) => {
       const course = courseById(state, id);
@@ -419,7 +449,12 @@ function field(
     }).join("")}</tbody></table></div></div>`;
     let body = "";
     if (ui.majorTab === "catalog") {
-      body = major ? `<label class="inline-select">Select Major <select data-change="major-id">${state.majors.map((item) => `<option value="${item.id}" ${item.id === major.id ? "selected" : ""}>${escapeHtml(item.title)} (${item.id})</option>`).join("")}</select></label><div class="record-summary">${info("Major ID", major.id)}${info("Major Title", major.title)}${info("Department", major.department)}${info("Required Units", major.requiredUnits)}</div>${majorCourseTable("Required courses", major.requiredCourses)}${majorCourseTable("Elective courses", major.electiveCourses)}<h3>Major advisors</h3>${major.advisors.map((id) => `<p>${escapeHtml(state.faculty.find((item) => item.id === id)?.name || id)}</p>`).join("")}${button("Print major requirements", "print", "secondary")}` : empty("No majors", "No major catalog entries are available.");
+      body = major ? `<label class="inline-select">Select Major <select data-change="major-id">${state.majors.map((item) => `<option value="${item.id}" ${item.id === major.id ? "selected" : ""}>${escapeHtml(item.title)} (${item.id})</option>`).join("")}</select></label><div class="record-summary">${info("Major ID", major.id)}${info("Major Title", major.title)}${info("Department", major.department)}${info("Required Units", major.requiredUnits)}</div>${majorCourseTable("Required courses", major.requiredCourses)}${majorCourseTable("Elective courses", major.electiveCourses)}<h3>Major advisors</h3>${major.advisors.map((id) => {
+        const advisorName = major.advisorNames?.[id]
+          || state.faculty.find((item) => item.id === id)?.name
+          || state.users.find((user) => user.id === id || user.accountNumber === id)?.name;
+        return `<p>${escapeHtml(advisorName || id)}</p>`;
+      }).join("")}${button("Print major requirements", "print", "secondary")}` : empty("No majors", "No major catalog entries are available.");
     } else if (ui.majorTab === "minors") {
       body = minor ? `<label class="inline-select">Select Minor <select data-change="minor-id">${state.minors.map((item) => `<option value="${item.id}" ${item.id === minor.id ? "selected" : ""}>${escapeHtml(item.title)} (${item.id})</option>`).join("")}</select></label><div class="record-summary">${info("Minor ID", minor.id)}${info("Minor Title", minor.title)}${info("Department", minor.department)}${info("Required Units", minor.requiredUnits)}</div>${majorCourseTable("Required courses", minor.requiredCourses)}${majorCourseTable("Elective courses", minor.electiveCourses)}${button("Print minor requirements", "print", "secondary")}` : empty("No minors", "No minor requirements are available in the catalog.");
     } else if (ui.majorTab === "outlines") {
@@ -427,7 +462,7 @@ function field(
         ? empty("Student record required", "Add a student record before creating an outline.")
         : !outline || !outlineMajor
           ? `${empty("No approved outline", "This student does not currently have a major outline.")}${canEdit && outlineMajor ? button("Create outline", "outline-create") : ""}`
-          : `<div class="record-summary">${info("Student", student.name)}${info("Major", outlineMajor.title)}${info("Approved by", outline.approvedBy)}${info("Last approved", outline.lastApproved)}</div><div class="outline-list"><h3>Selected major courses</h3>${outline.entries.map((entry) => `<div class="outline-row"><div><strong>${entry.courseId}</strong><span>${escapeHtml(courseById(state, entry.courseId)?.title || "Course not in catalog")}</span><small>Status date: ${entry.statusDate}</small></div>${canEdit ? `<div class="outline-actions"><select data-change="outline-status" data-course="${entry.courseId}" data-outline="${outline.id}">${["approved", "dropped", "waived"].map((s) => `<option ${entry.status === s ? "selected" : ""}>${s}</option>`).join("")}</select>${trashButton("outline-entry", [outline.id, entry.courseId], `outline course ${entry.courseId}`, false, "delete-outline-entry")}</div>` : status(entry.status, entry.status === "approved" ? "success" : "warning")}</div>`).join("")}</div>${canEdit ? `<div class="form-stack"><h3>Add a course to the outline</h3><select data-change="outline-course"><option value="">Select a course</option>${[...outlineMajor.requiredCourses, ...outlineMajor.electiveCourses].filter((id) => !outline.entries.some((entry) => entry.courseId === id)).map((id) => `<option value="${id}">${id} — ${escapeHtml(courseById(state, id)?.title)}</option>`).join("")}</select>${button("Add course", "outline-add")}${button("Approve major outline", "outline-approve")}</div>` : ""}`;
+          : `<div class="record-summary">${info("Student", student.name)}${info("Major", outlineMajor.title)}${info("Approved by", outline.approvedByName || outline.approvedBy)}${info("Last approved", outline.lastApproved)}</div><div class="outline-list"><h3>Selected major courses</h3>${outline.entries.map((entry) => `<div class="outline-row"><div><strong>${entry.courseId}</strong><span>${escapeHtml(courseById(state, entry.courseId)?.title || "Course not in catalog")}</span><small>Status date: ${entry.statusDate}</small></div>${canEdit ? `<div class="outline-actions"><select data-change="outline-status" data-course="${entry.courseId}" data-outline="${outline.id}">${["approved", "dropped", "waived"].map((s) => `<option ${entry.status === s ? "selected" : ""}>${s}</option>`).join("")}</select>${trashButton("outline-entry", [outline.id, entry.courseId], `outline course ${entry.courseId}`, false, "delete-outline-entry")}</div>` : status(entry.status, entry.status === "approved" ? "success" : "warning")}</div>`).join("")}</div>${canEdit ? `<div class="form-stack"><h3>Add a course to the outline</h3><select data-change="outline-course"><option value="">Select a course</option>${[...outlineMajor.requiredCourses, ...outlineMajor.electiveCourses].filter((id) => !outline.entries.some((entry) => entry.courseId === id)).map((id) => `<option value="${id}" ${ui.outlineCourse === id ? "selected" : ""}>${id} — ${escapeHtml(courseById(state, id)?.title)}</option>`).join("")}</select>${button("Add course", "outline-add")}${button("Approve major outline", "outline-approve")}</div>` : ""}`;
       body = `<label class="inline-select">Select Student <select data-change="major-student">${selectable.map((item) => `<option value="${item.id}" ${item.id === studentId ? "selected" : ""}>${escapeHtml(item.name)} (${item.id})</option>`).join("")}</select></label>${outlineBody}`;
     } else {
       const completed = student?.completedCourses.filter((course) => major?.requiredCourses.includes(course.courseId)) || [];
@@ -567,7 +602,7 @@ function field(
     const studentFields = form.role === "student"
       ? `<div data-student-fields>${field("Date of Birth", form.dateOfBirth, "dateOfBirth", "date", true)}${field("Major", form.major, "major", "text", true)}${field("Minor", form.minor, "minor")}</div>`
       : "";
-    return `<div class="page-stack"><div class="intro-row"><div><p class="eyebrow">Framework administration</p><h2>Authorized users</h2><p class="muted">Create accounts, reset passwords, and remove accounts that are no longer needed.</p></div>${status("Admin only", "warning")}</div><div class="two-column-layout">${panel("Create authorized user", `<form data-form="new-user" class="form-stack">${field("User name", form.name, "name", "text", true)}${field("Campus email", form.username, "username", "email", true)}${field("Initial password", form.password, "password", "password", true)}<label class="form-field"><span>Role</span><select name="role" data-change="new-user-role">${["student", "faculty", "advisor", "admin"].map((role) => `<option value="${role}" ${form.role === role ? "selected" : ""}>${ROLE_LABELS[role]}</option>`).join("")}</select></label>${studentFields}<button class="button button-primary">Create user</button></form>`, "SF03–SF04")}${panel("Reset password", `<form data-form="reset-password" class="form-stack"><label class="form-field"><span>User</span><select name="userId">${state.users.map((user) => `<option value="${user.id}" ${ui.resetUser === user.id ? "selected" : ""}>${escapeHtml(user.name)} · ${user.id}</option>`).join("")}</select></label>${field("Replacement password", ui.resetPassword, "password", "password", true)}<button class="button button-primary">Reset password</button></form>`, "SF07")}</div>${panel("User access report", `<div class="table-wrap"><table><thead><tr><th>Name</th><th>Account ID</th><th>Role</th><th>Access areas</th><th>Actions</th></tr></thead><tbody>${state.users.map((user) => `<tr><td><strong>${escapeHtml(user.name)}</strong><small>${escapeHtml(user.username)}</small></td><td>${user.id}${user.studentId ? `<small>Student ${user.studentId}</small>` : ""}</td><td>${status(ROLE_LABELS[user.role] || user.role, "info")}</td><td>${escapeHtml(user.access.join(", ") || "Not assigned")}</td><td>${user.id === session.id ? status("Current account") : trashButton("authorized-user", [user.id], `account ${user.id}`)}</td></tr>`).join("")}</tbody></table></div>`, `${state.users.length} authorized users`, button("Print report", "print", "secondary"))}</div>`;
+    return `<div class="page-stack"><div class="intro-row"><div><p class="eyebrow">Framework administration</p><h2>Authorized users</h2><p class="muted">Create accounts, reset passwords, and remove accounts that are no longer needed.</p></div>${status("Admin only", "warning")}</div><div class="two-column-layout">${panel("Create authorized user", `<form data-form="new-user" class="form-stack">${field("First name", form.firstName, "firstName", "text", true)}${field("Middle name", form.middleName, "middleName")}${field("Last name", form.lastName, "lastName", "text", true)}${field("Campus email", form.username, "username", "email", true)}${field("Initial password", form.password, "password", "password", true)}<label class="form-field"><span>Role</span><select name="role" data-change="new-user-role">${["student", "faculty", "advisor", "admin"].map((role) => `<option value="${role}" ${form.role === role ? "selected" : ""}>${ROLE_LABELS[role]}</option>`).join("")}</select></label>${studentFields}<button class="button button-primary">Create user</button></form>`, "SF03–SF04")}${panel("Reset password", `<form data-form="reset-password" class="form-stack"><label class="form-field"><span>User</span><select name="userId">${state.users.map((user) => `<option value="${user.id}" ${ui.resetUser === user.id ? "selected" : ""}>${escapeHtml(user.name)} · ${user.id}</option>`).join("")}</select></label>${field("Replacement password", ui.resetPassword, "password", "password", true)}<button class="button button-primary">Reset password</button></form>`, "SF07")}</div>${panel("User access report", `<div class="table-wrap"><table><thead><tr><th>Name</th><th>Account ID</th><th>Role</th><th>Access areas</th><th>Actions</th></tr></thead><tbody>${state.users.map((user) => `<tr><td><strong>${escapeHtml(user.name)}</strong><small>${escapeHtml(user.username)}</small></td><td>${user.id}${user.studentId ? `<small>Student ${user.studentId}</small>` : ""}</td><td>${status(ROLE_LABELS[user.role] || user.role, "info")}</td><td>${escapeHtml(user.access.join(", ") || "Not assigned")}</td><td>${user.id === session.id ? status("Current account") : trashButton("authorized-user", [user.id], `account ${user.id}`)}</td></tr>`).join("")}</tbody></table></div>`, `${state.users.length} authorized users`, button("Print report", "print", "secondary"))}</div>`;
   }
 
   function renderCourseManagement() {
@@ -955,7 +990,8 @@ function renderContextHelp() {
 
 
   async function registerCourse(courseId) {
-    const studentId = activeRole() === "student" ? activeStudentId() : (ui.regStudent || activeStudentId());
+    if (!canAccessRegistration()) return showToast("Only student accounts can register for classes.", "error");
+    const studentId = activeStudentId();
     const result = checkEligibility(state, studentId, courseId, { requireOutline: ui.outlineOnly });
     if (!result.eligible) return showToast(result.reasons[0], "error");
     const course = courseById(state, courseId);
@@ -974,10 +1010,15 @@ function renderContextHelp() {
     const outline = state.outlines[studentId];
     if (action === "create") {
       const student = studentById(state, studentId);
-      if (!student?.major) return showToast("A student major is required to create an outline.", "error");
+      const majorValue = student?.major;
+      const major = state.majors.find((item) =>
+        [item.id, item.title, item.department]
+          .some((value) => String(value || "").trim().toLowerCase() === String(majorValue || "").trim().toLowerCase()),
+      );
+      if (!student || !major) return showToast("A catalog major is required to create an outline.", "error");
       return persist(`Created major outline for ${studentId}`, () => window.SignMeUpApi.createOutline({
         studentId,
-        majorId: student.major,
+        majorId: major.id,
       }, session.token));
     }
     if (!outline) return showToast("No outline exists for this student.", "error");
@@ -1121,6 +1162,7 @@ function renderContextHelp() {
     if (kind === "eligible-only") ui.eligibleOnly = target.checked;
     if (kind === "outline-only") ui.outlineOnly = target.checked;
     if (kind === "record-student") { ui.recordStudent = target.value; ui.editingRecord = false; ui.recordDraft = {}; }
+    if (target.name === "userId" && target.closest("[data-form='reset-password']")) ui.resetUser = target.value;
     if (kind === "major-id") ui.majorId = target.value;
     if (kind === "minor-id") ui.minorId = target.value;
     if (kind === "major-student") ui.majorStudent = target.value;
@@ -1194,7 +1236,10 @@ function renderContextHelp() {
           accountNumber: String(user.AccountNumber),
           studentId: user.StudentID == null ? "" : String(user.StudentID),
           username: user.Email,
-          name: user.UserName,
+          name: user.DisplayName || user.UserName,
+          firstName: user.FirstName || "",
+          middleName: user.MiddleName || "",
+          lastName: user.LastName || "",
           role: window.SignMeUpApi.normalizeRole(user.AccountType),
           token: response.token,
         };
@@ -1209,10 +1254,14 @@ function renderContextHelp() {
       }
     } else if (form.dataset.form === "record") {
       const student = studentById(state, ui.recordStudent || activeStudentId());
-      if (!student || !values.name?.trim() || !values.major?.trim()) return showToast("Student name and major are required.", "error");
+      if (!student || !values.firstName?.trim() || !values.lastName?.trim() || !values.major?.trim()) {
+        return showToast("Student first name, last name, and major are required.", "error");
+      }
       if (!validPhone(values.telephone)) return showToast(PHONE_ERROR, "error");
       const saved = await persist(`Updated student record ${student.id}`, () => window.SignMeUpApi.updateStudent(student.id, {
-        name: values.name.trim(),
+        firstName: values.firstName.trim(),
+        middleName: values.middleName?.trim() || "",
+        lastName: values.lastName.trim(),
         telephone: values.telephone,
         address: values.address,
         dateOfBirth: values.dateOfBirth,
@@ -1234,14 +1283,16 @@ function renderContextHelp() {
       ));
       if (saved) ui.noteDraft = "";
     } else if (form.dataset.form === "new-user") {
-      if (!values.name.trim() || !values.username.trim() || !values.password || !values.role) {
-        return showToast("Name, email, password, and role are required.", "error");
+      if (!values.firstName?.trim() || !values.lastName?.trim() || !values.username.trim() || !values.password || !values.role) {
+        return showToast("First name, last name, email, password, and role are required.", "error");
       }
       if (values.role === "student" && (!values.dateOfBirth || !values.major?.trim())) {
         return showToast("Student accounts require a date of birth and major.", "error");
       }
       const saved = await persist(`Created authorized user ${values.username}`, () => window.SignMeUpApi.createUser({
-        name: values.name.trim(),
+        firstName: values.firstName.trim(),
+        middleName: values.middleName?.trim() || "",
+        lastName: values.lastName?.trim() || "",
         username: values.username.trim(),
         password: values.password,
         accountType: values.role,
@@ -1250,7 +1301,7 @@ function renderContextHelp() {
         minor: values.minor?.trim(),
       }, session.token));
       if (saved) {
-        ui.userForm = { name: "", username: "", password: "", role: "student", dateOfBirth: "", major: "", minor: "" };
+        ui.userForm = { firstName: "", middleName: "", lastName: "", username: "", password: "", role: "student", dateOfBirth: "", major: "", minor: "" };
       }
     } else if (form.dataset.form === "reset-password") {
       if (!values.password?.trim()) return showToast("Enter a replacement password.", "error");
@@ -1330,7 +1381,8 @@ root.addEventListener("focusin", (event) => {
     const action = target.dataset.action;
     if (action === "navigate") {
       const destination = NAV_ITEMS.find((item) => item.id === target.dataset.page);
-      if (destination?.roles.includes(activeRole())) page = destination.id;
+      if (destination?.roles.includes(activeRole()) &&
+        (destination.id !== "registration" || canAccessRegistration())) page = destination.id;
       else page = "dashboard";
     }
     else if (action === "toggle-help") {
@@ -1352,7 +1404,8 @@ root.addEventListener("focusin", (event) => {
     else if (action.startsWith("major-tab:")) ui.majorTab = action.split(":")[1];
     else if (action === "register") { await registerCourse(target.dataset.course); return; }
     else if (action === "drop-course") {
-      const studentId = activeRole() === "student" ? activeStudentId() : (ui.regStudent || activeStudentId());
+      if (!canAccessRegistration()) return showToast("Only student accounts can manage their registrations.", "error");
+      const studentId = activeStudentId();
       await persist(`Canceled registration for ${studentId}`, () => window.SignMeUpApi.deleteEnrollment(
         studentId,
         target.dataset.class,

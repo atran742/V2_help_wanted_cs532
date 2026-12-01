@@ -338,7 +338,7 @@ const NAV_ITEMS = [
     id: "registration",
     label: "Course Registration",
     icon: "＋",
-    roles: ["student", "advisor"],
+    roles: ["student"],
   },
   {
     id: "records",

@@ -192,6 +192,9 @@
         requiredCourses: links.filter((item) => item.CourseType === "required").map((item) => id(item.CourseID)),
         electiveCourses: links.filter((item) => item.CourseType === "elective").map((item) => id(item.CourseID)),
         advisors: (advisorsByMajor[id(row.MajorID)] || []).map((item) => id(item.EmployeeNumber)),
+        advisorNames: Object.fromEntries((advisorsByMajor[id(row.MajorID)] || [])
+          .filter((item) => item.AdvisorName)
+          .map((item) => [id(item.EmployeeNumber), item.AdvisorName])),
       };
     });
     const minors = data.minors.map((row) => {
@@ -216,6 +219,7 @@
           majorId: id(row.MajorID),
           entries: [],
           approvedBy: id(row.ApprovedBy),
+          approvedByName: row.ApprovedByName || "",
           lastApproved: row.LastApproved,
           history: [],
         };
@@ -284,7 +288,10 @@
         .filter(Boolean);
       return {
         id: studentId,
-        name: row.Name,
+        name: [row.FirstName, row.MiddleName, row.LastName].filter(Boolean).join(" ") || row.Name,
+        firstName: row.FirstName || "",
+        middleName: row.MiddleName || "",
+        lastName: row.LastName || "",
         telephone: row.Telephone || "",
         address: row.Address || "",
         dateOfBirth: row.DateOfBirth ? String(row.DateOfBirth).slice(0, 10) : "",
@@ -335,7 +342,10 @@
       accountNumber: id(row.AccountNumber),
       studentId: id(row.StudentID),
       username: row.Email,
-      name: row.UserName,
+      name: row.DisplayName || [row.FirstName, row.MiddleName, row.LastName].filter(Boolean).join(" ") || row.UserName,
+      firstName: row.FirstName || "",
+      middleName: row.MiddleName || "",
+      lastName: row.LastName || "",
       role: normalizeRole(row.AccountType),
       title: row.JobTitle || row.AccountType,
       access: (accessByEmployee[id(row.EmployeeNumber)] || []).map((item) => subsystemNames[id(item.SubsystemID)]).filter(Boolean),

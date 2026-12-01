@@ -47,10 +47,20 @@ function verifyPassword(password, storedValue) {
 function publicUser(row) {
   if (!row) return row;
   const { PasswordHash: _passwordHash, passwordhash: _passwordhash, ...safe } = row;
+  const firstName = clean(safe.FirstName);
+  const middleName = clean(safe.MiddleName);
+  const lastName = clean(safe.LastName);
+  const displayName = [firstName, middleName, lastName].filter(Boolean).join(" ")
+    || safe.UserName
+    || String(safe.Email || "").split("@")[0];
   return {
     ...safe,
     EmployeeNumber: safe.AccountNumber,
     UserName: safe.UserName || String(safe.Email || "").split("@")[0],
+    FirstName: firstName,
+    MiddleName: middleName,
+    LastName: lastName,
+    DisplayName: displayName,
     AccountType: normalizeRole(safe.AccountType),
     JobTitle: safe.JobTitle || safe.AccountType,
   };
@@ -420,12 +430,25 @@ const getEndpoints = [
   ],
   [
     "/api/major-advisors",
-    'SELECT * FROM major."MajorAdvisor" ORDER BY "MajorID", "EmployeeNumber"',
+    `SELECT advisor.*, account."UserName" AS "AdvisorName"
+     FROM major."MajorAdvisor" AS advisor
+     JOIN signmeup."AuthorizedUser" AS account
+       ON account."AccountNumber" = advisor."EmployeeNumber"
+     ORDER BY advisor."MajorID", advisor."EmployeeNumber"`,
     "major advisors",
   ],
   [
     "/api/approved-outlines",
-    'SELECT * FROM major."ApprovedOutline" ORDER BY "StudentID", "OutlineID"',
+    `SELECT outline.*,
+            COALESCE(
+              NULLIF(BTRIM(CONCAT_WS(' ', account."FirstName", account."MiddleName", account."LastName")), ''),
+              NULLIF(BTRIM(account."UserName"), ''),
+              SPLIT_PART(account."Email", '@', 1)
+            ) AS "ApprovedByName"
+     FROM major."ApprovedOutline" AS outline
+     LEFT JOIN signmeup."AuthorizedUser" AS account
+       ON account."AccountNumber" = outline."ApprovedBy"
+     ORDER BY outline."StudentID", outline."OutlineID"`,
     "approved outlines",
   ],
   [
@@ -892,29 +915,37 @@ app.post("/api/transfer-courses", requireAuth("admin"), async (req, res) => {
 
 app.put("/api/students/:studentId", requireAuth("admin", "advisor"), async (req, res) => {
   const studentId = positiveInteger(req.params.studentId);
-  const name = clean(req.body?.name);
+  const firstName = clean(req.body?.firstName);
+  const middleName = clean(req.body?.middleName);
+  const lastName = clean(req.body?.lastName);
+  const name = [firstName, middleName, lastName].filter(Boolean).join(" ");
   const major = clean(req.body?.major);
   const dateOfBirth = clean(req.body?.dateOfBirth);
   const telephone = clean(req.body?.telephone);
   const address = clean(req.body?.address);
   const minor = clean(req.body?.minor);
   if (
-    !studentId || !name || name.length > 200 ||
+    !studentId || !firstName || firstName.length > 80 || middleName.length > 80 ||
+    !lastName || lastName.length > 80 || !name || name.length > 200 ||
     !major || major.length > 30 || minor.length > 30 ||
     telephone.length > 40 || address.length > 300 ||
     !validDate(dateOfBirth)
   ) {
-    return res.status(400).json({ error: "Provide a valid student ID, name, date of birth, major, and contact details within their field limits." });
+    return res.status(400).json({ error: "Provide a valid student ID, first and last names, date of birth, major, and contact details within their field limits." });
   }
   try {
     const student = await withTransaction(async (client) => {
       const result = await client.query(
         `UPDATE er."Student"
-         SET "Name" = $1, "Telephone" = $2, "Address" = $3, "DateOfBirth" = $4,
-             "Major" = $5, "Minor" = $6, "GraduateAccepted" = $7
-         WHERE "StudentID" = $8 RETURNING *`,
+         SET "Name" = $1, "FirstName" = $2, "MiddleName" = NULLIF($3, ''),
+             "LastName" = $4, "Telephone" = $5, "Address" = $6, "DateOfBirth" = $7,
+             "Major" = $8, "Minor" = $9, "GraduateAccepted" = $10
+         WHERE "StudentID" = $11 RETURNING *`,
         [
           name,
+          firstName,
+          middleName,
+          lastName,
           telephone || null,
           address || null,
           dateOfBirth,
@@ -925,6 +956,13 @@ app.put("/api/students/:studentId", requireAuth("admin", "advisor"), async (req,
         ],
       );
       if (!result.rowCount) return null;
+      await client.query(
+        `UPDATE signmeup."AuthorizedUser"
+         SET "UserName" = $1, "FirstName" = $2, "MiddleName" = NULLIF($3, ''),
+             "LastName" = $4
+         WHERE "StudentID" = $5`,
+        [name, firstName, middleName, lastName, studentId],
+      );
       await recordAudit(client, req.auth, `Updated student record ${studentId}`);
       return result.rows[0];
     });
@@ -957,7 +995,7 @@ app.post("/api/students/:studentId/notes", requireAuth("faculty", "advisor", "ad
   }
 });
 
-app.post("/api/enrollments", requireAuth("student", "advisor", "admin"), async (req, res) => {
+app.post("/api/enrollments", requireAuth("student"), async (req, res) => {
   const studentId = positiveInteger(req.body?.studentId);
   const classId = positiveInteger(req.body?.classId);
   const registrationType = clean(req.body?.registrationType) || "letter";
@@ -1528,11 +1566,19 @@ app.post("/api/authorizedusers/create", requireAuth("admin"), async (req, res) =
   const credentials = validateCredentials(req.body);
   if (credentials.error) return res.status(400).json({ error: credentials.error });
   const accountType = normalizeRole(req.body?.accountType || "student");
-  const name = clean(req.body?.name);
+  const firstName = clean(req.body?.firstName || req.body?.name);
+  const middleName = clean(req.body?.middleName);
+  const lastName = clean(req.body?.lastName);
+  const name = [firstName, middleName, lastName].filter(Boolean).join(" ");
   if (!VALID_ROLES.has(accountType)) {
     return res.status(400).json({ error: "A valid account type is required." });
   }
-  if (!name || name.length > 160) return res.status(400).json({ error: "A user name of 1 to 160 characters is required." });
+  if (
+    !firstName || firstName.length > 80 || middleName.length > 80 || !lastName || lastName.length > 80 ||
+    name.length > 160
+  ) {
+    return res.status(400).json({ error: "Provide first and last names and an optional middle name within 80 characters each." });
+  }
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(credentials.identifier)) {
     return res.status(400).json({ error: "A valid email address is required." });
   }
@@ -1546,10 +1592,11 @@ app.post("/api/authorizedusers/create", requireAuth("admin"), async (req, res) =
     const result = await withTransaction(async (client) => {
       const userResult = await client.query(
         `INSERT INTO signmeup."AuthorizedUser"
-           ("Email", "PasswordHash", "AccountType", "UserName")
-         VALUES ($1, $2, $3, $4)
-         RETURNING "AccountNumber", "StudentID", "Email", "AccountType", "UserName"`,
-        [credentials.identifier, hashPassword(credentials.password), accountType, name],
+           ("Email", "PasswordHash", "AccountType", "UserName", "FirstName", "MiddleName", "LastName")
+         VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), NULLIF($7, ''))
+         RETURNING "AccountNumber", "StudentID", "Email", "AccountType", "UserName",
+                   "FirstName", "MiddleName", "LastName"`,
+        [credentials.identifier, hashPassword(credentials.password), accountType, name, firstName, middleName, lastName],
       );
       const user = userResult.rows[0];
       let student = null;
@@ -1563,11 +1610,15 @@ app.post("/api/authorizedusers/create", requireAuth("admin"), async (req, res) =
       if (accountType === "student") {
         const studentResult = await client.query(
           `INSERT INTO er."Student"
-             ("Name", "DateOfBirth", "Major", "Minor", "GraduateAccepted")
-           VALUES ($1, $2, $3, $4, $5)
+             ("Name", "FirstName", "MiddleName", "LastName",
+              "DateOfBirth", "Major", "Minor", "GraduateAccepted")
+           VALUES ($1, $2, NULLIF($3, ''), NULLIF($4, ''), $5, $6, $7, $8)
            RETURNING *`,
           [
             name,
+            firstName,
+            middleName,
+            lastName,
             req.body.dateOfBirth,
             clean(req.body.major),
             clean(req.body.minor) || null,
@@ -1595,7 +1646,8 @@ app.post("/api/authorizedusers/login", async (req, res) => {
   if (credentials.error) return res.status(400).json({ error: credentials.error });
   try {
     const result = await pool.query(
-      `SELECT "AccountNumber", "StudentID", "Email", "PasswordHash", "AccountType", "UserName"
+      `SELECT "AccountNumber", "StudentID", "Email", "PasswordHash", "AccountType", "UserName",
+              "FirstName", "MiddleName", "LastName"
        FROM signmeup."AuthorizedUser" WHERE lower("Email") = lower($1) LIMIT 1`,
       [credentials.identifier],
     );
@@ -1636,12 +1688,13 @@ app.get("/api/authorizedusers", requireAuth("admin"), async (_req, res) => {
   try {
     const result = await pool.query(
       `SELECT "AccountNumber", "AccountNumber" AS "EmployeeNumber",
-              "StudentID", "UserName", "Email",
+              "StudentID", "UserName", "Email", "FirstName", "MiddleName", "LastName",
               "AccountType" AS "JobTitle", "AccountType"
        FROM signmeup."AuthorizedUser" ORDER BY "AccountNumber"`,
     );
     res.status(200).json(result.rows.map((row) => ({
       ...row,
+      ...publicUser(row),
       AccountType: normalizeRole(row.AccountType),
     })));
   } catch (error) {
