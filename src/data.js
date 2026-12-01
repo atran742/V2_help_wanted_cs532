@@ -15,7 +15,7 @@ const DEMO_USERS = [
     name: "Dr. Jane Smith",
     role: "faculty",
     title: "Professor",
-    access: ["records", "registration", "faculty", "grades", "reports"],
+    access: ["registration", "faculty", "grades", "reports"],
   },
   {
     id: "U3001",
@@ -338,13 +338,13 @@ const NAV_ITEMS = [
     id: "registration",
     label: "Course Registration",
     icon: "＋",
-    roles: ["student", "faculty", "advisor"],
+    roles: ["student", "advisor"],
   },
   {
     id: "records",
     label: "Student Records",
     icon: "▤",
-    roles: ["student", "faculty", "advisor", "admin"],
+    roles: ["student", "advisor", "admin"],
   },
   {
     id: "majors",
@@ -460,7 +460,7 @@ function checkEligibility(
   const declaredMajorMatchesDepartment = [student.major, student.minor].some(
     (declaredMajor) => {
       const value = String(declaredMajor || "").trim().toLowerCase();
-      const catalogMajor = (state.majors || []).find((major) =>
+      const catalogMajor = [...(state.majors || []), ...(state.minors || [])].find((major) =>
         [major.id, major.title, major.department].some(
           (candidate) => String(candidate || "").trim().toLowerCase() === value,
         ),

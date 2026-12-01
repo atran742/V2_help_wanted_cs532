@@ -61,20 +61,23 @@ The app loads data using authenticated GET requests and persists supported chang
 
 - Students: `/api/students` (`/students` remains as an alias), `/api/student-notes`, `/api/transcripts`, `/api/transfer-courses`
 - Registration: `/api/departments`, `/api/courses`, `/api/prerequisites`, `/api/classes`, `/api/enrollments`
-- Majors: `/api/majors`, `/api/major-courses`, `/api/major-advisors`, `/api/approved-outlines`, `/api/outline-entries`, `/api/outline-history`
+- Majors and minors: `/api/majors`, `/api/major-courses`, `/api/minors`, `/api/minor-courses`, `/api/major-advisors`, `/api/approved-outlines`, `/api/outline-entries`, `/api/outline-history`
 - Faculty: `/api/faculty`, `/api/faculty-teaching-departments`, `/api/qualified-faculty`
 - Grades: `/api/grades`, `/api/course-comments`
 - System: `/api/audit`, `/api/subsystems`, `/api/subsystem-access`
 
 Supported writes:
 
-- Admin-only `POST /api/courses` adds a catalog course; `POST /api/classes` adds a scheduled offering for an existing course.
-- Admin-only `POST /api/departments`, `/api/prerequisites`, `/api/majors`, `/api/major-courses`, `/api/major-advisors`, `/api/faculty`, `/api/faculty-teaching-departments`, `/api/qualified-faculty`, `/api/transcripts`, and `/api/transfer-courses` power the Academic Setup screen.
+- Admin-only `POST /api/courses` adds a catalog course; `POST /api/classes` adds a scheduled offering for an existing course. Schedule numbers are assigned automatically by a database sequence.
+- Admin-only `POST /api/faculty` creates a faculty directory profile, and `PUT /api/faculty/:facultyId` updates an existing profile.
+- Admin-only `POST /api/departments`, `/api/prerequisites`, `/api/majors`, `/api/major-courses`, `/api/minors`, `/api/minor-courses`, `/api/major-advisors`, `/api/faculty`, `/api/faculty-teaching-departments`, `/api/qualified-faculty`, `/api/transcripts`, and `/api/transfer-courses` power the Academic Setup screen.
+- Admin-only `DELETE /api/admin-records/:recordType` removes supported catalog, relationship, transcript, transfer-credit, course-offering, and account rows. Deletions are blocked when dependent records exist; supported types include `department`, `prerequisite`, `major`, `major-course`, `minor`, `minor-course`, `major-advisor`, `faculty`, `faculty-teaching-department`, `qualified-faculty`, `transcript`, `transfer-credit`, `course`, `class`, and `authorized-user`.
 - `PUT /api/students/:studentId`; `POST /api/students/:studentId/notes`
 - `POST /api/enrollments`; `DELETE /api/enrollments/:studentId/:classId`
 - `POST /api/approved-outlines`; `PUT /api/approved-outlines/:outlineId/approve`
-- `POST /api/outline-entries`; `PUT /api/outline-entries/:outlineId/:courseId`
+- `POST /api/outline-entries`; `PUT` and `DELETE /api/outline-entries/:outlineId/:courseId` (deletion is recorded in outline history)
 - `PUT /api/grades/:classId/:studentId`; `PUT /api/course-comments/:classId`
+- `DELETE /api/grades/:classId/:studentId` clears a saved grade without dropping the student's enrollment.
 - `POST /api/authorizedusers/create`; `PUT /api/authorizedusers/:accountNumber/password`; `DELETE /api/authorizedusers/:accountNumber`
 
 New course IDs use the selected department code and a manually entered 3-digit number, separated by a space (for example, `CS 532`).

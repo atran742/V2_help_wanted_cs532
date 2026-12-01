@@ -161,6 +161,15 @@ p {
   min-height: 30px;
   padding: 0 10px;
 }
+.icon-button {
+  height: 30px;
+  padding: 0;
+  width: 30px;
+}
+.icon-button svg {
+  height: 16px;
+  width: 16px;
+}
 .full-width {
   width: 100%;
 }
@@ -1156,6 +1165,11 @@ td small {
 .outline-row select {
   max-width: 125px;
   padding: 7px 8px;
+}
+.outline-actions {
+  align-items: center;
+  display: flex;
+  gap: 8px;
 }
 .history-item {
   border-left: 2px solid #d9dce4;

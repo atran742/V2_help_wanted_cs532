@@ -14,6 +14,8 @@
     enrollments: "/api/enrollments",
     majors: "/api/majors",
     majorCourses: "/api/major-courses",
+    minors: "/api/minors",
+    minorCourses: "/api/minor-courses",
     majorAdvisors: "/api/major-advisors",
     approvedOutlines: "/api/approved-outlines",
     outlineEntries: "/api/outline-entries",
@@ -178,6 +180,7 @@
       };
     });
     const majorCoursesByMajor = rowsBy(data.majorCourses, "MajorID");
+    const minorCoursesByMinor = rowsBy(data.minorCourses, "MinorID");
     const advisorsByMajor = rowsBy(data.majorAdvisors, "MajorID");
     const majors = data.majors.map((row) => {
       const links = majorCoursesByMajor[id(row.MajorID)] || [];
@@ -189,6 +192,17 @@
         requiredCourses: links.filter((item) => item.CourseType === "required").map((item) => id(item.CourseID)),
         electiveCourses: links.filter((item) => item.CourseType === "elective").map((item) => id(item.CourseID)),
         advisors: (advisorsByMajor[id(row.MajorID)] || []).map((item) => id(item.EmployeeNumber)),
+      };
+    });
+    const minors = data.minors.map((row) => {
+      const links = minorCoursesByMinor[id(row.MinorID)] || [];
+      return {
+        id: id(row.MinorID),
+        title: row.MinorTitle,
+        department: id(row.DepartmentCode),
+        requiredUnits: Number(row.RequiredUnits),
+        requiredCourses: links.filter((item) => item.CourseType === "required").map((item) => id(item.CourseID)),
+        electiveCourses: links.filter((item) => item.CourseType === "elective").map((item) => id(item.CourseID)),
       };
     });
     const majorById = Object.fromEntries(majors.map((row) => [row.id, row]));
@@ -235,6 +249,7 @@
     const students = data.students.map((row) => {
       const studentId = id(row.StudentID);
       const completedCourses = (transcriptByStudent[studentId] || []).map((item) => ({
+        id: id(item.TranscriptID),
         courseId: id(item.CourseID),
         title: coursesById[id(item.CourseID)]?.title || "",
         semester: item.SemesterCompleted,
@@ -242,6 +257,7 @@
         grade: item.Grade,
       }));
       const transferCourses = (transfersByStudent[studentId] || []).map((item) => ({
+        id: id(item.TransferCourseID),
         courseId: id(item.EquivalentCourseID),
         title: coursesById[id(item.EquivalentCourseID)]?.title || "",
         semester: item.SemesterCompleted || "",
@@ -330,6 +346,7 @@
       courses,
       classOfferings,
       majors,
+      minors,
       outlines,
       faculty,
       grades,
@@ -394,6 +411,16 @@
       token,
       body,
     }),
+    createMinor: (body, token) => request("/api/minors", {
+      method: "POST",
+      token,
+      body,
+    }),
+    createMinorCourse: (body, token) => request("/api/minor-courses", {
+      method: "POST",
+      token,
+      body,
+    }),
     addMajorAdvisor: (body, token) => request("/api/major-advisors", {
       method: "POST",
       token,
@@ -404,6 +431,14 @@
       token,
       body,
     }),
+    updateFacultyProfile: (facultyId, body, token) => request(
+      `/api/faculty/${encodeURIComponent(facultyId)}`,
+      {
+        method: "PUT",
+        token,
+        body,
+      },
+    ),
     addFacultyTeachingDepartment: (body, token) => request("/api/faculty-teaching-departments", {
       method: "POST",
       token,
@@ -431,6 +466,10 @@
     deleteUser: (accountNumber, token) => request(
       `/api/authorizedusers/${encodeURIComponent(accountNumber)}`,
       { method: "DELETE", token },
+    ),
+    deleteAdminRecord: (recordType, keys, token) => request(
+      `/api/admin-records/${encodeURIComponent(recordType)}`,
+      { method: "DELETE", token, body: { keys } },
     ),
     updateStudent: (studentId, body, token) => request(
       `/api/students/${encodeURIComponent(studentId)}`,
@@ -463,6 +502,10 @@
       `/api/outline-entries/${encodeURIComponent(outlineId)}/${encodeURIComponent(courseId)}`,
       { method: "PUT", token, body: { status } },
     ),
+    deleteOutlineEntry: (outlineId, courseId, token) => request(
+      `/api/outline-entries/${encodeURIComponent(outlineId)}/${encodeURIComponent(courseId)}`,
+      { method: "DELETE", token },
+    ),
     approveOutline: (outlineId, token) => request(
       `/api/approved-outlines/${encodeURIComponent(outlineId)}/approve`,
       { method: "PUT", token, body: {} },
@@ -470,6 +513,10 @@
     saveGrade: (classId, studentId, body, token) => request(
       `/api/grades/${encodeURIComponent(classId)}/${encodeURIComponent(studentId)}`,
       { method: "PUT", token, body },
+    ),
+    deleteGrade: (classId, studentId, token) => request(
+      `/api/grades/${encodeURIComponent(classId)}/${encodeURIComponent(studentId)}`,
+      { method: "DELETE", token },
     ),
     saveCourseComment: (classId, comment, token) => request(
       `/api/course-comments/${encodeURIComponent(classId)}`,

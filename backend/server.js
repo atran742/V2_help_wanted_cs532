@@ -159,6 +159,185 @@ function databaseError(res, resource, error) {
   return res.status(500).json({ error: `Could not update ${resource}.` });
 }
 
+const adminDeleteSpecs = {
+  "authorized-user": {
+    entity: "authorized account",
+    keyTypes: ["integer"],
+    lock: `SELECT "AccountNumber" FROM signmeup."AuthorizedUser" WHERE "AccountNumber" = $1 FOR UPDATE`,
+    dependents: `SELECT 1 FROM signmeup."SubsystemAccess" WHERE "AccountNumber" = $1 LIMIT 1`,
+    dependentMessage: "Cannot delete this account while it has subsystem access assignments.",
+    delete: `DELETE FROM signmeup."AuthorizedUser" WHERE "AccountNumber" = $1
+      RETURNING "AccountNumber", "Email", "AccountType"`,
+    invalidateSessions: true,
+  },
+  department: {
+    entity: "department",
+    keyTypes: ["text"],
+    lock: `SELECT "DepartmentCode" FROM reg."Department" WHERE "DepartmentCode" = $1 FOR UPDATE`,
+    dependents: `SELECT 1 FROM reg."Course" WHERE "DepartmentCode" = $1
+      UNION ALL SELECT 1 FROM major."Major" WHERE "DepartmentCode" = $1
+      UNION ALL SELECT 1 FROM major."Minor" WHERE "DepartmentCode" = $1
+      UNION ALL SELECT 1 FROM fci."Faculty" WHERE "AssignedDepartment" = $1
+      UNION ALL SELECT 1 FROM fci."FacultyTeachingDepartment" WHERE "DepartmentCode" = $1
+      UNION ALL SELECT 1 FROM er."Student" WHERE lower(btrim("Major")) = lower($1) OR lower(btrim(COALESCE("Minor", ''))) = lower($1) LIMIT 1`,
+    dependentMessage: "Cannot delete this department because courses, programs, or faculty assignments still use it.",
+    delete: `DELETE FROM reg."Department" WHERE "DepartmentCode" = $1 RETURNING *`,
+  },
+  prerequisite: {
+    entity: "course prerequisite",
+    keyTypes: ["text", "text"],
+    lock: `SELECT "CourseID" FROM reg."Prerequisite" WHERE "CourseID" = $1 AND "PrereqID" = $2 FOR UPDATE`,
+    delete: `DELETE FROM reg."Prerequisite" WHERE "CourseID" = $1 AND "PrereqID" = $2 RETURNING *`,
+  },
+  major: {
+    entity: "major",
+    keyTypes: ["text"],
+    lock: `SELECT "MajorID" FROM major."Major" WHERE "MajorID" = $1 FOR UPDATE`,
+    dependents: `SELECT 1 FROM major."MajorCourse" WHERE "MajorID" = $1
+      UNION ALL SELECT 1 FROM major."MajorAdvisor" WHERE "MajorID" = $1
+      UNION ALL SELECT 1 FROM major."ApprovedOutline" WHERE "MajorID" = $1
+      UNION ALL SELECT 1 FROM er."Student"
+       WHERE lower(btrim("Major")) = lower($1)
+          OR lower(btrim("Major")) = (SELECT lower(btrim("MajorTitle")) FROM major."Major" WHERE "MajorID" = $1) LIMIT 1`,
+    dependentMessage: "Cannot delete this major while students, requirements, advisors, or approved outlines still reference it.",
+    delete: `DELETE FROM major."Major" WHERE "MajorID" = $1 RETURNING *`,
+  },
+  "major-course": {
+    entity: "major course requirement",
+    keyTypes: ["text", "text"],
+    lock: `SELECT "MajorID" FROM major."MajorCourse" WHERE "MajorID" = $1 AND "CourseID" = $2 FOR UPDATE`,
+    delete: `DELETE FROM major."MajorCourse" WHERE "MajorID" = $1 AND "CourseID" = $2 RETURNING *`,
+  },
+  minor: {
+    entity: "minor",
+    keyTypes: ["text"],
+    lock: `SELECT "MinorID" FROM major."Minor" WHERE "MinorID" = $1 FOR UPDATE`,
+    dependents: `SELECT 1 FROM major."MinorCourse" WHERE "MinorID" = $1
+      UNION ALL SELECT 1 FROM er."Student"
+       WHERE lower(btrim(COALESCE("Minor", ''))) = lower($1)
+          OR lower(btrim(COALESCE("Minor", ''))) = (SELECT lower(btrim("MinorTitle")) FROM major."Minor" WHERE "MinorID" = $1) LIMIT 1`,
+    dependentMessage: "Cannot delete this minor while students or course requirements still reference it.",
+    delete: `DELETE FROM major."Minor" WHERE "MinorID" = $1 RETURNING *`,
+  },
+  "minor-course": {
+    entity: "minor course requirement",
+    keyTypes: ["text", "text"],
+    lock: `SELECT "MinorID" FROM major."MinorCourse" WHERE "MinorID" = $1 AND "CourseID" = $2 FOR UPDATE`,
+    delete: `DELETE FROM major."MinorCourse" WHERE "MinorID" = $1 AND "CourseID" = $2 RETURNING *`,
+  },
+  "major-advisor": {
+    entity: "major advisor assignment",
+    keyTypes: ["text", "integer"],
+    lock: `SELECT "MajorID" FROM major."MajorAdvisor" WHERE "MajorID" = $1 AND "EmployeeNumber" = $2 FOR UPDATE`,
+    delete: `DELETE FROM major."MajorAdvisor" WHERE "MajorID" = $1 AND "EmployeeNumber" = $2 RETURNING *`,
+  },
+  faculty: {
+    entity: "faculty profile",
+    keyTypes: ["integer"],
+    lock: `SELECT "FacultyID" FROM fci."Faculty" WHERE "FacultyID" = $1 FOR UPDATE`,
+    dependents: `SELECT 1 FROM fci."FacultyTeachingDepartment" WHERE "FacultyID" = $1
+      UNION ALL SELECT 1 FROM fci."QualifiedFaculty" WHERE "FacultyID" = $1
+      UNION ALL SELECT 1 FROM reg."Class" WHERE "InstructorEmployeeNumber" = $1 LIMIT 1`,
+    dependentMessage: "Cannot delete this faculty profile while it has teaching assignments, course qualifications, or scheduled classes.",
+    delete: `DELETE FROM fci."Faculty" WHERE "FacultyID" = $1 RETURNING *`,
+  },
+  "faculty-teaching-department": {
+    entity: "faculty teaching department assignment",
+    keyTypes: ["integer", "text"],
+    lock: `SELECT "FacultyID" FROM fci."FacultyTeachingDepartment" WHERE "FacultyID" = $1 AND "DepartmentCode" = $2 FOR UPDATE`,
+    delete: `DELETE FROM fci."FacultyTeachingDepartment" WHERE "FacultyID" = $1 AND "DepartmentCode" = $2 RETURNING *`,
+  },
+  "qualified-faculty": {
+    entity: "faculty course qualification",
+    keyTypes: ["integer", "text"],
+    lock: `SELECT "FacultyID" FROM fci."QualifiedFaculty" WHERE "FacultyID" = $1 AND "CourseID" = $2 FOR UPDATE`,
+    delete: `DELETE FROM fci."QualifiedFaculty" WHERE "FacultyID" = $1 AND "CourseID" = $2 RETURNING *`,
+  },
+  transcript: {
+    entity: "transcript entry",
+    keyTypes: ["integer"],
+    lock: `SELECT "TranscriptID" FROM er."Transcript" WHERE "TranscriptID" = $1 FOR UPDATE`,
+    delete: `DELETE FROM er."Transcript" WHERE "TranscriptID" = $1 RETURNING *`,
+  },
+  "transfer-credit": {
+    entity: "transfer credit entry",
+    keyTypes: ["integer"],
+    lock: `SELECT "TransferCourseID" FROM er."TransferCourse" WHERE "TransferCourseID" = $1 FOR UPDATE`,
+    delete: `DELETE FROM er."TransferCourse" WHERE "TransferCourseID" = $1 RETURNING *`,
+  },
+  course: {
+    entity: "course",
+    keyTypes: ["text"],
+    lock: `SELECT "CourseID" FROM reg."Course" WHERE "CourseID" = $1 FOR UPDATE`,
+    dependents: `SELECT 1 FROM reg."Class" WHERE "CourseID" = $1
+      UNION ALL SELECT 1 FROM reg."Prerequisite" WHERE "CourseID" = $1 OR "PrereqID" = $1
+      UNION ALL SELECT 1 FROM major."MajorCourse" WHERE "CourseID" = $1
+      UNION ALL SELECT 1 FROM major."MinorCourse" WHERE "CourseID" = $1
+      UNION ALL SELECT 1 FROM er."Transcript" WHERE "CourseID" = $1
+      UNION ALL SELECT 1 FROM er."TransferCourse" WHERE "CourseID" = $1
+      UNION ALL SELECT 1 FROM fci."QualifiedFaculty" WHERE "CourseID" = $1
+      UNION ALL SELECT 1 FROM major."OutlineEntry" WHERE "CourseID" = $1
+      UNION ALL SELECT 1 FROM major."OutlineHistory" WHERE "CourseID" = $1 LIMIT 1`,
+    dependentMessage: "Cannot delete this course while classes, prerequisites, program requirements, or academic records reference it.",
+    delete: `DELETE FROM reg."Course" WHERE "CourseID" = $1 RETURNING *`,
+  },
+  class: {
+    entity: "class offering",
+    keyTypes: ["integer"],
+    lock: `SELECT "ClassID" FROM reg."Class" WHERE "ClassID" = $1 FOR UPDATE`,
+    dependents: `SELECT 1 FROM reg."Enrollment" WHERE "ClassID" = $1
+      UNION ALL SELECT 1 FROM grade."CourseGrade" WHERE "ClassID" = $1
+      UNION ALL SELECT 1 FROM grade."CourseComment" WHERE "ClassID" = $1 LIMIT 1`,
+    dependentMessage: "Cannot delete this class offering while it has enrollments, grades, or course comments.",
+    delete: `DELETE FROM reg."Class" WHERE "ClassID" = $1 RETURNING *`,
+  },
+};
+
+app.delete("/api/admin-records/:recordType", requireAuth("admin"), async (req, res) => {
+  const spec = adminDeleteSpecs[req.params.recordType];
+  if (!spec) return res.status(404).json({ error: "Unknown record type." });
+  const suppliedKeys = req.body?.keys;
+  if (!Array.isArray(suppliedKeys) || suppliedKeys.length !== spec.keyTypes.length) {
+    return res.status(400).json({ error: "The record key is invalid." });
+  }
+  const keys = suppliedKeys.map((key, index) =>
+    spec.keyTypes[index] === "integer" ? positiveInteger(key) : recordId(key),
+  );
+  if (keys.some((key) => key === null)) {
+    return res.status(400).json({ error: "The record key is invalid." });
+  }
+  if (spec.invalidateSessions && req.auth.accountNumber === keys[0]) {
+    return res.status(400).json({ error: "You cannot delete the account you are currently using." });
+  }
+  try {
+    const deleted = await withTransaction(async (client) => {
+      const current = await client.query(spec.lock, keys);
+      if (!current.rowCount) return null;
+      if (spec.dependents) {
+        const dependent = await client.query(spec.dependents, keys);
+        if (dependent.rowCount) {
+          const error = new Error(spec.dependentMessage);
+          error.status = 409;
+          throw error;
+        }
+      }
+      const result = await client.query(spec.delete, keys);
+      if (!result.rowCount) return null;
+      await recordAudit(client, req.auth, `Deleted ${spec.entity} ${keys.join(" / ")}`);
+      return result.rows[0];
+    });
+    if (!deleted) return res.status(404).json({ error: `${spec.entity[0].toUpperCase()}${spec.entity.slice(1)} not found.` });
+    if (spec.invalidateSessions) invalidateSessions(keys[0]);
+    return res.status(200).json(deleted);
+  } catch (error) {
+    if (error.status) return res.status(error.status).json({ error: error.message });
+    if (error.code === "23503") {
+      return res.status(409).json({ error: `Cannot delete this ${spec.entity} because other records depend on it.` });
+    }
+    return databaseError(res, spec.entity, error);
+  }
+});
+
 function registerGetEndpoint(path, query, resource, roles = []) {
   app.get(path, requireAuth(...roles), async (_req, res) => {
     try {
@@ -232,6 +411,12 @@ const getEndpoints = [
     "/api/major-courses",
     'SELECT * FROM major."MajorCourse" ORDER BY "MajorID", "CourseID"',
     "major courses",
+  ],
+  ["/api/minors", 'SELECT * FROM major."Minor" ORDER BY "MinorID"', "minors"],
+  [
+    "/api/minor-courses",
+    'SELECT * FROM major."MinorCourse" ORDER BY "MinorID", "CourseID"',
+    "minor courses",
   ],
   [
     "/api/major-advisors",
@@ -334,7 +519,6 @@ app.post("/api/courses", requireAuth("admin"), async (req, res) => {
 
 app.post("/api/classes", requireAuth("admin"), async (req, res) => {
   const courseId = recordId(req.body?.courseId);
-  const scheduleNumber = clean(req.body?.scheduleNumber);
   const instructorValue = clean(req.body?.instructorId);
   const instructorId = instructorValue ? positiveInteger(instructorValue) : null;
   const semesterStart = clean(req.body?.semesterStart);
@@ -343,13 +527,13 @@ app.post("/api/classes", requireAuth("admin"), async (req, res) => {
   const location = clean(req.body?.location);
   const capacity = nonNegativeInteger(req.body?.capacity);
   if (
-    !courseId || !scheduleNumber || scheduleNumber.length > 30 ||
+    !courseId ||
     (instructorValue && !instructorId) ||
     !validDate(semesterStart) || !validDate(semesterEnd) || semesterEnd < semesterStart ||
     !meetingTime || meetingTime.length > 160 || !location || location.length > 160 ||
     capacity === null
   ) {
-    return res.status(400).json({ error: "Provide a valid course, schedule number, semester range, meeting time, location, and non-negative capacity." });
+    return res.status(400).json({ error: "Provide a valid course, semester range, meeting time, location, and non-negative capacity." });
   }
   try {
     const offering = await withTransaction(async (client) => {
@@ -366,12 +550,11 @@ app.post("/api/classes", requireAuth("admin"), async (req, res) => {
       }
       const result = await client.query(
         `INSERT INTO reg."Class"
-           ("ScheduleNumber", "Instructor", "InstructorEmployeeNumber", "Semester",
+           ("Instructor", "InstructorEmployeeNumber", "Semester",
             "SemesterStart", "SemesterEnd", "CourseID", "Location", "MeetingTime", "Capacity")
-         VALUES ($1, $2, $3, daterange($4::date, ($5::date + 1), '[)'), $4, $5, $6, $7, $8, $9)
+         VALUES ($1, $2, daterange($3::date, ($4::date + 1), '[)'), $3, $4, $5, $6, $7, $8)
          RETURNING *`,
         [
-          scheduleNumber,
           instructorId ? String(instructorId) : "Unassigned",
           instructorId,
           semesterStart,
@@ -382,7 +565,7 @@ app.post("/api/classes", requireAuth("admin"), async (req, res) => {
           capacity,
         ],
       );
-      await recordAudit(client, req.auth, `Added class offering ${scheduleNumber} for course ${courseId}`);
+      await recordAudit(client, req.auth, `Added class offering ${result.rows[0].ScheduleNumber} for course ${courseId}`);
       return result.rows[0];
     });
     res.status(201).json(offering);
@@ -469,6 +652,46 @@ app.post("/api/major-courses", requireAuth("admin"), async (req, res) => {
   );
 });
 
+app.post("/api/minors", requireAuth("admin"), async (req, res) => {
+  const minorId = clean(req.body?.minorId);
+  const minorTitle = clean(req.body?.minorTitle);
+  const departmentCode = clean(req.body?.departmentCode);
+  const requiredUnits = positiveInteger(req.body?.requiredUnits);
+  if (
+    !minorId || !/^[A-Za-z0-9_-]{1,30}$/.test(minorId) || !minorTitle || minorTitle.length > 160 ||
+    !departmentCode || departmentCode.length > 30 || !requiredUnits
+  ) {
+    return res.status(400).json({ error: "Provide a minor ID, title, department, and positive required unit count." });
+  }
+  return createAdminRecord(
+    req,
+    res,
+    "minor",
+    `Added minor ${minorId}`,
+    `INSERT INTO major."Minor" ("MinorID", "MinorTitle", "DepartmentCode", "RequiredUnits")
+     VALUES ($1, $2, $3, $4) RETURNING *`,
+    [minorId, minorTitle, departmentCode, requiredUnits],
+  );
+});
+
+app.post("/api/minor-courses", requireAuth("admin"), async (req, res) => {
+  const minorId = recordId(req.body?.minorId);
+  const courseId = recordId(req.body?.courseId);
+  const courseType = clean(req.body?.courseType);
+  if (!minorId || !courseId || !["required", "elective"].includes(courseType)) {
+    return res.status(400).json({ error: "Choose a minor, a course, and whether it is required or elective." });
+  }
+  return createAdminRecord(
+    req,
+    res,
+    "minor course",
+    `Added ${courseType} course ${courseId} to minor ${minorId}`,
+    `INSERT INTO major."MinorCourse" ("MinorID", "CourseID", "CourseType")
+     VALUES ($1, $2, $3) RETURNING *`,
+    [minorId, courseId, courseType],
+  );
+});
+
 app.post("/api/major-advisors", requireAuth("admin"), async (req, res) => {
   const majorId = recordId(req.body?.majorId);
   const employeeNumber = positiveInteger(req.body?.employeeNumber);
@@ -533,6 +756,55 @@ app.post("/api/faculty", requireAuth("admin"), async (req, res) => {
      VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, '')) RETURNING *`,
     [facultyId, name, positionTitle, officeTelephone || null, officeNumber || null, officeHours || null, assignedDepartment],
   );
+});
+
+app.put("/api/faculty/:facultyId", requireAuth("admin"), async (req, res) => {
+  const facultyId = positiveInteger(req.params.facultyId);
+  const name = clean(req.body?.name);
+  const positionTitle = clean(req.body?.positionTitle);
+  const officeTelephone = clean(req.body?.officeTelephone);
+  const officeNumber = clean(req.body?.officeNumber);
+  const officeHours = clean(req.body?.officeHours);
+  const assignedDepartment = clean(req.body?.assignedDepartment);
+  if (
+    !facultyId || !name || name.length > 200 || !positionTitle || positionTitle.length > 160 ||
+    officeTelephone.length > 40 || officeNumber.length > 80 || officeHours.length > 160 ||
+    assignedDepartment.length > 30
+  ) {
+    return res.status(400).json({ error: "Provide a faculty account, name, position, and contact details within field limits." });
+  }
+  try {
+    const updated = await withTransaction(async (client) => {
+      const account = await client.query(
+        `SELECT "AccountType" FROM signmeup."AuthorizedUser" WHERE "AccountNumber" = $1`,
+        [facultyId],
+      );
+      if (!account.rowCount || normalizeRole(account.rows[0].AccountType) !== "faculty") {
+        const error = new Error("The selected account must have the faculty role.");
+        error.status = 400;
+        throw error;
+      }
+      const result = await client.query(
+        `UPDATE fci."Faculty"
+         SET "Name" = $2, "PositionTitle" = $3, "OfficeTelephone" = $4,
+             "OfficeNumber" = $5, "OfficeHours" = $6, "AssignedDepartment" = NULLIF($7, '')
+         WHERE "FacultyID" = $1
+         RETURNING *`,
+        [facultyId, name, positionTitle, officeTelephone || null, officeNumber || null, officeHours || null, assignedDepartment],
+      );
+      if (!result.rowCount) {
+        const error = new Error("The faculty profile was not found.");
+        error.status = 404;
+        throw error;
+      }
+      await recordAudit(client, req.auth, `Updated faculty profile for account ${facultyId}`);
+      return result.rows[0];
+    });
+    res.status(200).json(updated);
+  } catch (error) {
+    if (error.status) return res.status(error.status).json({ error: error.message });
+    databaseError(res, "faculty profile", error);
+  }
 });
 
 app.post("/api/faculty-teaching-departments", requireAuth("admin"), async (req, res) => {
@@ -685,7 +957,7 @@ app.post("/api/students/:studentId/notes", requireAuth("faculty", "advisor", "ad
   }
 });
 
-app.post("/api/enrollments", requireAuth("student", "faculty", "advisor", "admin"), async (req, res) => {
+app.post("/api/enrollments", requireAuth("student", "advisor", "admin"), async (req, res) => {
   const studentId = positiveInteger(req.body?.studentId);
   const classId = positiveInteger(req.body?.classId);
   const registrationType = clean(req.body?.registrationType) || "letter";
@@ -754,17 +1026,21 @@ app.post("/api/enrollments", requireAuth("student", "faculty", "advisor", "admin
         const declaredMajors = [student.Major, student.Minor]
           .map((value) => clean(value).toLowerCase())
           .filter(Boolean);
-        const majorDepartments = await client.query(
-          `SELECT DISTINCT "DepartmentCode"
-           FROM major."Major"
+        const catalogDepartments = await client.query(
+          `SELECT "DepartmentCode" FROM major."Major"
            WHERE lower(btrim("MajorID"::text)) = ANY($1::text[])
               OR lower(btrim("MajorTitle")) = ANY($1::text[])
+              OR lower(btrim("DepartmentCode")) = ANY($1::text[])
+           UNION
+           SELECT "DepartmentCode" FROM major."Minor"
+           WHERE lower(btrim("MinorID"::text)) = ANY($1::text[])
+              OR lower(btrim("MinorTitle")) = ANY($1::text[])
               OR lower(btrim("DepartmentCode")) = ANY($1::text[])`,
           [declaredMajors],
         );
         const eligibleDepartments = new Set([
           ...declaredMajors,
-          ...majorDepartments.rows.map((row) => clean(row.DepartmentCode).toLowerCase()),
+          ...catalogDepartments.rows.map((row) => clean(row.DepartmentCode).toLowerCase()),
         ]);
         if (!eligibleDepartments.has(clean(courseClass.DepartmentCode).toLowerCase())) {
           const error = new Error("Upper-division courses must match the student's major or minor.");
@@ -827,7 +1103,7 @@ app.post("/api/enrollments", requireAuth("student", "faculty", "advisor", "admin
   }
 });
 
-app.delete("/api/enrollments/:studentId/:classId", requireAuth("student", "faculty", "advisor", "admin"), async (req, res) => {
+app.delete("/api/enrollments/:studentId/:classId", requireAuth("student", "advisor", "admin"), async (req, res) => {
   const studentId = positiveInteger(req.params.studentId);
   const classId = positiveInteger(req.params.classId);
   if (!studentId || !classId) return res.status(400).json({ error: "Valid student and class IDs are required." });
@@ -1005,6 +1281,48 @@ app.put("/api/outline-entries/:outlineId/:courseId", requireAuth("admin", "advis
   }
 });
 
+app.delete("/api/outline-entries/:outlineId/:courseId", requireAuth("admin", "advisor"), async (req, res) => {
+  const outlineId = positiveInteger(req.params.outlineId);
+  const courseId = recordId(req.params.courseId);
+  if (!outlineId || !courseId) {
+    return res.status(400).json({ error: "A valid outline and course are required." });
+  }
+  try {
+    const deleted = await withTransaction(async (client) => {
+      const access = await canManageOutline(client, req.auth, outlineId);
+      if (!access.exists) {
+        const error = new Error("Approved outline not found.");
+        error.status = 404;
+        throw error;
+      }
+      if (!access.allowed) {
+        const error = new Error("You are not authorized to update this outline.");
+        error.status = 403;
+        throw error;
+      }
+      const result = await client.query(
+        `DELETE FROM major."OutlineEntry"
+         WHERE "OutlineID" = $1 AND "CourseID" = $2 RETURNING *`,
+        [outlineId, courseId],
+      );
+      if (!result.rowCount) return null;
+      await client.query(
+        `INSERT INTO major."OutlineHistory"
+           ("OutlineID", "CourseID", "Action", "PreviousStatus", "NewStatus", "ChangedBy")
+         VALUES ($1, $2, 'course_removed', $3, 'removed', $4)`,
+        [outlineId, courseId, result.rows[0].Status, req.auth.accountNumber],
+      );
+      await recordAudit(client, req.auth, `Removed course ${courseId} from outline ${outlineId}`);
+      return result.rows[0];
+    });
+    if (!deleted) return res.status(404).json({ error: "Outline entry not found." });
+    return res.status(200).json(deleted);
+  } catch (error) {
+    if (error.status) return res.status(error.status).json({ error: error.message });
+    return databaseError(res, "outline entry", error);
+  }
+});
+
 app.put("/api/approved-outlines/:outlineId/approve", requireAuth("admin", "advisor"), async (req, res) => {
   const outlineId = positiveInteger(req.params.outlineId);
   if (!outlineId) return res.status(400).json({ error: "A valid outline ID is required." });
@@ -1124,6 +1442,47 @@ app.put("/api/grades/:classId/:studentId", requireAuth("faculty", "admin"), asyn
   } catch (error) {
     if (error.status) return res.status(error.status).json({ error: error.message });
     databaseError(res, "course grade", error);
+  }
+});
+
+app.delete("/api/grades/:classId/:studentId", requireAuth("faculty", "admin"), async (req, res) => {
+  const classId = positiveInteger(req.params.classId);
+  const studentId = positiveInteger(req.params.studentId);
+  if (!classId || !studentId) {
+    return res.status(400).json({ error: "Valid class and student IDs are required." });
+  }
+  try {
+    const deleted = await withTransaction(async (client) => {
+      const access = await canEditClass(client, req.auth, classId, true);
+      if (!access.exists) {
+        const error = new Error("Class not found.");
+        error.status = 404;
+        throw error;
+      }
+      if (!access.allowed) {
+        if (access.assignedFaculty && !access.semesterEnded) {
+          const error = new Error("Grades can be deleted only after the class semester ends.");
+          error.status = 409;
+          throw error;
+        }
+        const error = new Error("Faculty may only delete grades for their assigned classes.");
+        error.status = 403;
+        throw error;
+      }
+      const result = await client.query(
+        `DELETE FROM grade."CourseGrade"
+         WHERE "ClassID" = $1 AND "StudentID" = $2 RETURNING *`,
+        [classId, studentId],
+      );
+      if (!result.rowCount) return null;
+      await recordAudit(client, req.auth, `Deleted grade for student ${studentId}, class ${classId}`);
+      return result.rows[0];
+    });
+    if (!deleted) return res.status(404).json({ error: "Course grade not found." });
+    return res.status(200).json(deleted);
+  } catch (error) {
+    if (error.status) return res.status(error.status).json({ error: error.message });
+    return databaseError(res, "course grade", error);
   }
 });
 
