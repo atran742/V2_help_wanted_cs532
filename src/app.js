@@ -43,6 +43,8 @@
     majorId: "",
     minorId: "",
     majorStudent: "",
+    minorOutlineStudent: "",
+    minorOutlineCourse: "",
     majorReport: "required",
     facultyQuery: "",
     facultyDepartment: "all",
@@ -400,6 +402,80 @@ function field(
       <div class="side-column">${panel("Protected notes", `${["faculty", "advisor", "admin"].includes(role) ? `<form data-form="note"><textarea name="note" data-focus="note-draft" data-input="note-draft" placeholder="Add a formal student note">${escapeHtml(ui.noteDraft)}</textarea><button class="button button-primary" data-note-submit ${ui.noteDraft.trim() ? "" : "disabled"}>Add note</button></form>` : '<p class="muted small">You can view notes posted by authorized campus employees.</p>'}<div class="notes-list">${noteList}</div><p class="panel-footnote">Notes cannot be deleted. Each entry records the time and employee ID.</p>`, "Chronological and append-only")}</div></div>${reportOverlay}</div>`;
   }
 
+  function declaredMinorForStudent(student) {
+    const declared = String(student?.minor || "").trim().toLowerCase();
+    if (!declared) return undefined;
+    const idMatch = state.minors.find((minor) => String(minor.id || "").trim().toLowerCase() === declared);
+    if (idMatch) return idMatch;
+    const titleMatches = state.minors.filter((minor) =>
+      String(minor.title || "").trim().toLowerCase() === declared,
+    );
+    if (titleMatches.length === 1) return titleMatches[0];
+    const departmentMatches = state.minors.filter((minor) =>
+      String(minor.department || "").trim().toLowerCase() === declared,
+    );
+    return departmentMatches.length === 1 ? departmentMatches[0] : undefined;
+  }
+
+  function renderMinorOutlines(role, accountIds, normalize) {
+    const assignedDepartments = new Set(state.departmentAdvisors
+      .filter((assignment) => accountIds.has(normalize(assignment.employeeNumber)))
+      .map((assignment) => normalize(assignment.departmentCode)));
+    const candidates = state.students.filter((item) => {
+      const declaredMinor = declaredMinorForStudent(item);
+      if (role === "student") {
+        return item.id === activeStudentId() && (declaredMinor || state.minorOutlines[item.id]);
+      }
+      if (role === "advisor") {
+        return declaredMinor && assignedDepartments.has(normalize(declaredMinor.department));
+      }
+      return declaredMinor || state.minorOutlines[item.id];
+    });
+    const requestedStudentId = role === "student" ? activeStudentId() : ui.minorOutlineStudent;
+    const studentId = candidates.some((item) => item.id === requestedStudentId)
+      ? requestedStudentId
+      : candidates[0]?.id || "";
+    if (role !== "student") ui.minorOutlineStudent = studentId;
+    const student = studentById(state, studentId);
+    const declaredMinor = declaredMinorForStudent(student);
+    const outline = state.minorOutlines[studentId];
+    const outlineMinor = state.minors.find((item) => item.id === outline?.minorId) || declaredMinor;
+    const canEdit = role === "admin" || (
+      role === "advisor" &&
+      assignedDepartments.has(normalize((outline && outlineMinor?.department) || declaredMinor?.department))
+    );
+    const studentSelector = role === "student"
+      ? `<p class="muted">Your minor outline</p>`
+      : `<label class="inline-select">Select Student <select data-change="minor-outline-student">${candidates.map((item) => {
+        const minor = declaredMinorForStudent(item) || state.minors.find((entry) => entry.id === state.minorOutlines[item.id]?.minorId);
+        return `<option value="${item.id}" ${item.id === studentId ? "selected" : ""}>${escapeHtml(item.name)} — ${escapeHtml(minor?.title || "Minor")} (${item.id})</option>`;
+      }).join("")}</select></label>`;
+    let outlineBody = "";
+    if (!student) {
+      outlineBody = empty(
+        "No eligible students",
+        role === "advisor"
+          ? "No students with declared minors are assigned to your departments."
+          : role === "student"
+            ? "No minor is declared on your student record."
+            : "No students have declared a minor in the catalog.",
+      );
+    } else if (!outline && !declaredMinor) {
+      outlineBody = empty("Minor catalog match required", "The student's declared minor does not match a unique catalog minor.");
+    } else if (!outline) {
+      outlineBody = `${empty("No minor outline", `${student.name} is declared in ${declaredMinor.title}, but no outline has been created.`)}${canEdit ? button("Create minor outline", "minor-outline-create") : ""}`;
+    } else if (!outlineMinor) {
+      outlineBody = empty("Minor catalog entry missing", "The minor associated with this outline is no longer in the catalog.");
+    } else {
+      const eligibleCourses = [...outlineMinor.requiredCourses, ...outlineMinor.electiveCourses];
+      const availableCourses = eligibleCourses.filter((courseId) =>
+        !outline.entries.some((entry) => entry.courseId === courseId),
+      );
+      outlineBody = `<div class="record-summary">${info("Student", student.name)}${info("Minor", outlineMinor.title)}${info("Approved by", outline.approvedByName || outline.approvedBy)}${info("Last approved", outline.lastApproved)}</div><div class="outline-list"><h3>Selected minor courses</h3>${outline.entries.length ? outline.entries.map((entry) => `<div class="outline-row"><div><strong>${escapeHtml(entry.courseId)}</strong><span>${escapeHtml(courseById(state, entry.courseId)?.title || "Course not in catalog")}</span><small>Status date: ${escapeHtml(entry.statusDate)}</small></div>${canEdit ? `<div class="outline-actions"><select data-change="minor-outline-status" data-course="${escapeHtml(entry.courseId)}" data-outline="${escapeHtml(outline.id)}">${["approved", "dropped", "waived"].map((item) => `<option value="${item}" ${entry.status === item ? "selected" : ""}>${item}</option>`).join("")}</select>${trashButton("minor-outline-entry", [outline.id, entry.courseId], `minor outline course ${entry.courseId}`, false, "delete-minor-outline-entry")}</div>` : status(entry.status, entry.status === "approved" ? "success" : "warning")}</div>`).join("") : "<p>No courses have been added to this outline.</p>"}</div>${canEdit ? `<div class="form-stack"><h3>Add a course to the minor outline</h3><select data-change="minor-outline-course"><option value="">Select a course</option>${availableCourses.map((courseId) => `<option value="${escapeHtml(courseId)}" ${ui.minorOutlineCourse === courseId ? "selected" : ""}>${escapeHtml(courseId)} — ${escapeHtml(courseById(state, courseId)?.title)}</option>`).join("")}</select>${button("Add course", "minor-outline-add", "primary", ui.minorOutlineCourse && availableCourses.includes(ui.minorOutlineCourse) ? "" : "disabled")}${button("Approve minor outline", "minor-outline-approve")}</div>` : ""}${outline.history.length ? `<div class="history-list"><h3>Outline history</h3>${outline.history.map((item) => `<div class="history-item"><strong>${escapeHtml(item.courseId || "Entire outline")}</strong><span>${escapeHtml(item.action)}: ${escapeHtml(item.from || "—")} → ${escapeHtml(item.to || "—")}</span><small>${dateTime(item.changedAt)} · ${escapeHtml(item.changedBy)}</small></div>`).join("")}</div>` : ""}`;
+    }
+    return `${studentSelector}${outlineBody}`;
+  }
+
   function renderMajors() {
     const role = activeRole();
     const major = state.majors.find((item) => item.id === (ui.majorId || state.majors[0]?.id));
@@ -463,7 +539,12 @@ function field(
         : !outline || !outlineMajor
           ? `${empty("No approved outline", "This student does not currently have a major outline.")}${canEdit && outlineMajor ? button("Create outline", "outline-create") : ""}`
           : `<div class="record-summary">${info("Student", student.name)}${info("Major", outlineMajor.title)}${info("Approved by", outline.approvedByName || outline.approvedBy)}${info("Last approved", outline.lastApproved)}</div><div class="outline-list"><h3>Selected major courses</h3>${outline.entries.map((entry) => `<div class="outline-row"><div><strong>${entry.courseId}</strong><span>${escapeHtml(courseById(state, entry.courseId)?.title || "Course not in catalog")}</span><small>Status date: ${entry.statusDate}</small></div>${canEdit ? `<div class="outline-actions"><select data-change="outline-status" data-course="${entry.courseId}" data-outline="${outline.id}">${["approved", "dropped", "waived"].map((s) => `<option ${entry.status === s ? "selected" : ""}>${s}</option>`).join("")}</select>${trashButton("outline-entry", [outline.id, entry.courseId], `outline course ${entry.courseId}`, false, "delete-outline-entry")}</div>` : status(entry.status, entry.status === "approved" ? "success" : "warning")}</div>`).join("")}</div>${canEdit ? `<div class="form-stack"><h3>Add a course to the outline</h3><select data-change="outline-course"><option value="">Select a course</option>${[...outlineMajor.requiredCourses, ...outlineMajor.electiveCourses].filter((id) => !outline.entries.some((entry) => entry.courseId === id)).map((id) => `<option value="${id}" ${ui.outlineCourse === id ? "selected" : ""}>${id} — ${escapeHtml(courseById(state, id)?.title)}</option>`).join("")}</select>${button("Add course", "outline-add")}${button("Approve major outline", "outline-approve")}</div>` : ""}`;
-      body = `<label class="inline-select">Select Student <select data-change="major-student">${selectable.map((item) => `<option value="${item.id}" ${item.id === studentId ? "selected" : ""}>${escapeHtml(item.name)} (${item.id})</option>`).join("")}</select></label>${outlineBody}`;
+      const studentSelector = role === "student"
+        ? `<p class="muted">Your major outline</p>`
+        : `<label class="inline-select">Select Student <select data-change="major-student">${selectable.map((item) => `<option value="${item.id}" ${item.id === studentId ? "selected" : ""}>${escapeHtml(item.name)} (${item.id})</option>`).join("")}</select></label>`;
+      body = `${studentSelector}${outlineBody}`;
+    } else if (ui.majorTab === "minor-outlines") {
+      body = renderMinorOutlines(role, accountIds, normalize);
     } else {
       const completed = student?.completedCourses.filter((course) => major?.requiredCourses.includes(course.courseId)) || [];
       const canView = role === "admin" || (role === "student" && studentId === activeStudentId()) || (role === "advisor" && outlineMajor?.advisors.includes(currentUser().id));
@@ -479,11 +560,16 @@ function field(
       } else if (ui.majorReport === "history") {
         reportContent = `<h3>Outline change history</h3>${outline?.history.length ? `<div class="history-list">${outline.history.map((item) => `<div class="history-item"><strong>${escapeHtml(item.courseId || "Entire outline")}</strong><span>${escapeHtml(item.action || "status_changed")}: ${escapeHtml(item.from || "—")} → ${escapeHtml(item.to || "—")}</span><small>${dateTime(item.changedAt)} · ${escapeHtml(item.changedBy)}</small></div>`).join("")}</div>` : "<p>No outline changes have been recorded.</p>"}`;
       }
-      body = `<label class="inline-select">Select Report <select data-change="major-report">${[["required", "Required courses by major"], ["completed", "Completed required courses"], ["status", "Student outline status"], ["history", "Outline change history"]].map(([value, label]) => `<option value="${value}" ${ui.majorReport === value ? "selected" : ""}>${label}</option>`).join("")}</select></label><label class="inline-select">Select Major <select data-change="major-id">${state.majors.map((item) => `<option value="${item.id}" ${major?.id === item.id ? "selected" : ""}>${escapeHtml(item.title)}</option>`).join("")}</select></label>${ui.majorReport !== "required" ? `<label class="inline-select">Select Student <select data-change="major-student">${selectable.map((item) => `<option value="${item.id}" ${item.id === studentId ? "selected" : ""}>${escapeHtml(item.name)}</option>`).join("")}</select></label>` : ""}${reportContent}${button("Print report", "print", "secondary")}`;
+      const reportStudentSelector = ui.majorReport === "required"
+        ? ""
+        : role === "student"
+          ? '<p class="muted">Your student report</p>'
+          : `<label class="inline-select">Select Student <select data-change="major-student">${selectable.map((item) => `<option value="${item.id}" ${item.id === studentId ? "selected" : ""}>${escapeHtml(item.name)}</option>`).join("")}</select></label>`;
+      body = `<label class="inline-select">Select Report <select data-change="major-report">${[["required", "Required courses by major"], ["completed", "Completed required courses"], ["status", "Student outline status"], ["history", "Outline change history"]].map(([value, label]) => `<option value="${value}" ${ui.majorReport === value ? "selected" : ""}>${label}</option>`).join("")}</select></label><label class="inline-select">Select Major <select data-change="major-id">${state.majors.map((item) => `<option value="${item.id}" ${major?.id === item.id ? "selected" : ""}>${escapeHtml(item.title)}</option>`).join("")}</select></label>${reportStudentSelector}${reportContent}${button("Print report", "print", "secondary")}`;
     }
-    const tabs = [["catalog", "Major Catalog"], ["minors", "Minor Catalog"], ["outlines", "Student Outlines"], ["reports", "Reports"]];
-    const panelTitle = ui.majorTab === "catalog" ? "Academic major catalog" : ui.majorTab === "minors" ? "Academic minor catalog" : ui.majorTab === "outlines" ? "Student major outlines" : "Major requirements reports";
-    const panelCode = ui.majorTab === "catalog" ? "MA01" : ui.majorTab === "minors" ? "MI01" : ui.majorTab === "outlines" ? "MA02" : "MA03";
+    const tabs = [["catalog", "Major Catalog"], ["minors", "Minor Catalog"], ["outlines", "Major Outlines"], ["minor-outlines", "Minor Outlines"], ["reports", "Reports"]];
+    const panelTitle = ui.majorTab === "catalog" ? "Academic major catalog" : ui.majorTab === "minors" ? "Academic minor catalog" : ui.majorTab === "outlines" ? "Student major outlines" : ui.majorTab === "minor-outlines" ? "Student minor outlines" : "Major requirements reports";
+    const panelCode = ui.majorTab === "catalog" ? "MA01" : ui.majorTab === "minors" ? "MI01" : ui.majorTab === "outlines" ? "MA02" : ui.majorTab === "minor-outlines" ? "MI02" : "MA03";
     return `<div class="page-stack"><div class="intro-row"><div><p class="eyebrow">ACADEMICS</p><h2>Major and minor requirements</h2><p class="muted">View academic requirements, maintain student outlines, and generate progress reports.</p></div></div><div class="filter-row">${tabs.map(([id, label]) => button(label, `major-tab:${id}`, ui.majorTab === id ? "primary" : "secondary")).join("")}</div>${panel(panelTitle, body, panelCode)}</div>`;
   }
 
@@ -570,8 +656,8 @@ function field(
   }
 
   function renderReports() {
-    if (activeRole() === "faculty" && ui.reportType === "student") ui.reportType = "course";
-    const studentId = ui.reportStudent || activeStudentId();
+    const role = activeRole();
+    const studentId = role === "student" ? activeStudentId() : (ui.reportStudent || activeStudentId());
     const courseId = ui.reportCourse || state.courses[0]?.id;
     const department = ui.reportDepartment || "CS";
     const student = studentById(state, studentId);
@@ -594,10 +680,15 @@ function field(
       const average = letterRows.length ? (letterRows.reduce((sum, row) => sum + gradePoints(row.grade), 0) / letterRows.length).toFixed(2) : "0.00";
       preview = `<div class="print-report"><div class="report-header"><h3>${ui.reportType === "course" ? escapeHtml(courseById(state, courseId)?.title || courseId) : ui.reportType === "department" ? `${escapeHtml(department)} department statistics` : "University-wide statistics"}</h3><p>${selectedCourses.length} course offering(s)</p><strong>Average ${average}</strong></div><div class="stats-grid">${info("Registrations", selectedRows.length)}${info("Passing", selectedRows.filter((row) => row.grade === "CR" || gradePoints(row.grade) >= 2).length)}${info("Average grade", average)}${info("A / B / C / D / F (including +/-)", `${counts.A} / ${counts.B} / ${counts.C} / ${counts.D} / ${counts.F}`)}</div>${selectedCourses.map((item) => `<p>${item.id} · ${escapeHtml(item.title)} · ${item.units} units · ${escapeHtml(item.schedule)}</p>`).join("")}</div>`;
     }
-    const reportTypes = [["student", "Student record"], ["course", "Course statistics"], ["department", "Department statistics"], ["university", "University statistics"]]
-      .filter(([type]) => type !== "student" || activeRole() !== "faculty");
-    const controls = `<div class="report-tabs">${reportTypes.map(([type, label]) => `<button type="button" class="${ui.reportType === type ? "active" : ""}" data-action="report-type" data-type="${type}">${label}</button>`).join("")}</div><div class="filter-row report-filters">${ui.reportType === "student" ? `<label class="inline-select">Student <select data-change="report-student">${state.students.filter((item) => activeRole() !== "student" || item.id === activeStudentId()).map((item) => `<option value="${item.id}" ${item.id === studentId ? "selected" : ""}>${escapeHtml(item.name)}</option>`).join("")}</select></label>` : ""}${ui.reportType === "course" ? `<label class="inline-select">Course <select data-change="report-course">${state.courses.map((item) => `<option value="${item.id}" ${item.id === courseId ? "selected" : ""}>${item.id} · ${escapeHtml(item.title)}</option>`).join("")}</select></label>` : ""}${ui.reportType === "department" ? `<label class="inline-select">Department <select data-change="report-department">${[...new Set(state.courses.map((item) => item.department))].map((item) => `<option ${item === department ? "selected" : ""}>${item}</option>`).join("")}</select></label>` : ""}</div>`;
-    return `<div class="page-stack"><div class="intro-row"><div><p class="eyebrow">Reporting center</p><h2>Preview and print reports</h2><p class="muted">Reports remain on this workstation until you choose print or CSV export.</p></div><div class="legend">${button("Print preview", "print", "secondary")}${button("Export CSV", "export-csv", "ghost")}</div></div>${panel("Report selection", controls, "RP01")}${panel("Report preview", preview, `${ui.reportType[0].toUpperCase()}${ui.reportType.slice(1)} report`, "", "report-preview")}</div>`;
+    const reportTypes = [["student", "Student record"], ["course", "Course statistics"], ["department", "Department statistics"], ["university", "University statistics"]];
+    const studentSelector = ui.reportType === "student" && role !== "student"
+      ? `<label class="inline-select">Student <select data-change="report-student">${state.students.map((item) => `<option value="${item.id}" ${item.id === studentId ? "selected" : ""}>${escapeHtml(item.name)}</option>`).join("")}</select></label>`
+      : "";
+    const controls = `<div class="report-tabs">${reportTypes.map(([type, label]) => `<button type="button" class="${ui.reportType === type ? "active" : ""}" data-action="report-type" data-type="${type}">${label}</button>`).join("")}</div><div class="filter-row report-filters">${studentSelector}${ui.reportType === "course" ? `<label class="inline-select">Course <select data-change="report-course">${state.courses.map((item) => `<option value="${item.id}" ${item.id === courseId ? "selected" : ""}>${item.id} · ${escapeHtml(item.title)}</option>`).join("")}</select></label>` : ""}${ui.reportType === "department" ? `<label class="inline-select">Department <select data-change="report-department">${[...new Set(state.courses.map((item) => item.department))].map((item) => `<option ${item === department ? "selected" : ""}>${item}</option>`).join("")}</select></label>` : ""}</div>`;
+    const exportButton = role === "faculty" && ui.reportType === "student"
+      ? ""
+      : button("Export CSV", "export-csv", "ghost");
+    return `<div class="page-stack"><div class="intro-row"><div><p class="eyebrow">Reporting center</p><h2>Preview and print reports</h2><p class="muted">Reports remain on this workstation until you choose print or CSV export.</p></div><div class="legend">${button("Print preview", "print", "secondary")}${exportButton}</div></div>${panel("Report selection and preview", `${controls}<div class="report-preview">${preview}</div>`, "RP01")}</div>`;
   }
 
   function renderUsers() {
@@ -717,6 +808,14 @@ function field(
         `advisor ${id} for ${major.title}`,
       )),
     );
+    const departmentAdvisors = state.departmentAdvisors.map((assignment) =>
+      deleteRow(
+        [assignment.departmentCode, assignment.advisorName || assignment.employeeNumber],
+        "department-advisor",
+        [assignment.departmentCode, assignment.employeeNumber],
+        `advisor ${assignment.employeeNumber} for ${assignment.departmentCode}`,
+      ),
+    );
     const teachingDepartments = state.faculty.flatMap((faculty) =>
       faculty.teachingDepartments.map((code) =>
         deleteRow([faculty.name, code], "faculty-teaching-department", [faculty.id, code], `${code} teaching assignment for ${faculty.name}`),
@@ -771,7 +870,8 @@ function field(
         ${panel("Major course requirements", `${form("setup-major-course", `${select("setup-major-course", "majorId", "Major", majorOptions)}${select("setup-major-course", "courseId", "Course", courseOptions)}<label class="form-field"><span>Requirement type <em>Required</em></span><select name="courseType" required><option value="required" ${formValue("setup-major-course", "courseType") !== "elective" ? "selected" : ""}>Required</option><option value="elective" ${formValue("setup-major-course", "courseType") === "elective" ? "selected" : ""}>Elective</option></select></label>`, "Add major course")}${table(["Major", "Course", "Type"], majorCourses, "No major course requirements.")}`, "Degree structure")}
         ${panel("Minor catalog", `${form("setup-minor", `${input("setup-minor", "minorId", "Minor ID", "text", 'maxlength="30"')}${input("setup-minor", "minorTitle", "Minor title", "text", 'maxlength="160"')}${select("setup-minor", "departmentCode", "Department", departmentOptions)}${input("setup-minor", "requiredUnits", "Required units", "number", 'min="1" step="1"')}`, "Add minor")}${table(["ID", "Minor", "Department", "Required units"], state.minors.map((minor) => deleteRow([minor.id, minor.title, minor.department, minor.requiredUnits], "minor", [minor.id], `minor ${minor.title}`)), "No minors.")}`, "Academic catalog")}
         ${panel("Minor course requirements", `${form("setup-minor-course", `${select("setup-minor-course", "minorId", "Minor", minorOptions)}${select("setup-minor-course", "courseId", "Course", courseOptions)}<label class="form-field"><span>Requirement type <em>Required</em></span><select name="courseType" required><option value="required" ${formValue("setup-minor-course", "courseType") !== "elective" ? "selected" : ""}>Required</option><option value="elective" ${formValue("setup-minor-course", "courseType") === "elective" ? "selected" : ""}>Elective</option></select></label>`, "Add minor course")}${table(["Minor", "Course", "Type"], minorCourses, "No minor course requirements.")}`, "Degree structure")}
-        ${panel("Major advisors", `${form("setup-major-advisor", `${select("setup-major-advisor", "majorId", "Major", majorOptions)}${select("setup-major-advisor", "employeeNumber", "Advisor account", advisorOptions)}`, "Assign advisor")}${table(["Major", "Advisor"], majorAdvisors, "No major advisors assigned.")}`, "Advisor access")}
+        ${panel("Major advisors", `${form("setup-major-advisor", `${select("setup-major-advisor", "majorId", "Major", majorOptions)}${select("setup-major-advisor", "employeeNumber", "Advisor account", advisorOptions)}`, "Assign advisor")}${table(["Major", "Advisor"], majorAdvisors, "No major advisors assigned.")}`, "Major-outline access")}
+        ${panel("Department advisors", `${form("setup-department-advisor", `${select("setup-department-advisor", "departmentCode", "Department", departmentOptions)}${select("setup-department-advisor", "employeeNumber", "Advisor account", advisorOptions)}`, "Assign advisor")}${table(["Department", "Advisor"], departmentAdvisors, "No department advisors assigned.")}<p class="panel-footnote">Department assignments control which minors an advisor can plan. Existing major-advisor assignments are copied into their major's department by the migration.</p>`, "Minor-outline access")}
         ${panel("Faculty profiles", `${form("setup-faculty", `${select("setup-faculty", "facultyId", "Faculty account", facultyAccountOptions, 'data-change="setup-faculty-account"')}${input("setup-faculty", "name", "Display name", "text", 'maxlength="200"')}${input("setup-faculty", "positionTitle", "Position title", "text", 'maxlength="160"')}${select("setup-faculty", "assignedDepartment", "Assigned department", departmentOptions)}${input("setup-faculty", "officeTelephone", "Office telephone", "tel", 'maxlength="40"')}${input("setup-faculty", "officeNumber", "Office number", "text", 'maxlength="80"')}${input("setup-faculty", "officeHours", "Office hours", "text", 'maxlength="160"')}`, selectedFacultyProfile ? "Update faculty profile" : "Add faculty profile")}${table(["Faculty", "Title", "Department"], state.faculty.map((faculty) => deleteRow([faculty.name, faculty.position, faculty.department], "faculty", [faculty.id], `faculty profile for ${faculty.name}`)), "No faculty profiles. Create a faculty account first.")}`, "Faculty directory")}
         ${panel("Faculty teaching departments", `${form("setup-teaching-department", `${select("setup-teaching-department", "facultyId", "Faculty", facultyOptions)}${select("setup-teaching-department", "departmentCode", "Department", departmentOptions)}`, "Add teaching department")}${table(["Faculty", "Department"], teachingDepartments, "No teaching departments assigned.")}`, "Department assignments")}
         ${panel("Qualified faculty", `${form("setup-qualified-faculty", `${select("setup-qualified-faculty", "facultyId", "Faculty", facultyOptions)}${select("setup-qualified-faculty", "courseId", "Course", courseOptions)}`, "Qualify faculty")}${table(["Faculty", "Course"], qualifiedFaculty, "No faculty course qualifications.")}`, "Course assignments")}
@@ -835,6 +935,10 @@ function field(
       "setup-major-advisor": [
         `Assigned advisor ${values.employeeNumber} to major ${values.majorId}`,
         () => window.SignMeUpApi.addMajorAdvisor(values, session.token),
+      ],
+      "setup-department-advisor": [
+        `Assigned advisor ${values.employeeNumber} to department ${values.departmentCode}`,
+        () => window.SignMeUpApi.addDepartmentAdvisor(values, session.token),
       ],
       "setup-faculty": [
         `${facultyProfile ? "Updated" : "Added"} faculty profile for ${values.facultyId}`,
@@ -1045,6 +1149,59 @@ function renderContextHelp() {
     }
   }
 
+  async function updateMinorOutline(action, courseId, value) {
+    if (!["admin", "advisor"].includes(activeRole())) {
+      return showToast("You are not authorized to modify this minor outline.", "error");
+    }
+    const studentId = ui.minorOutlineStudent;
+    const student = studentById(state, studentId);
+    const outline = state.minorOutlines[studentId];
+    const minor = outline
+      ? state.minors.find((item) => item.id === outline.minorId)
+      : declaredMinorForStudent(student);
+    if (!student || !minor) return showToast("A catalog minor is required to manage this outline.", "error");
+    if (activeRole() === "advisor") {
+      const currentAccount = currentUser();
+      const accountIds = new Set([currentAccount.id, currentAccount.accountNumber]
+        .filter(Boolean)
+        .map((item) => String(item).trim().toLowerCase()));
+      const hasDepartmentAccess = state.departmentAdvisors.some((assignment) =>
+        accountIds.has(String(assignment.employeeNumber).trim().toLowerCase()) &&
+        String(assignment.departmentCode).trim().toLowerCase() === String(minor.department).trim().toLowerCase(),
+      );
+      if (!hasDepartmentAccess) return showToast("You are not assigned to this minor's department.", "error");
+    }
+    if (action === "create") {
+      if (outline) return showToast("This student already has a minor outline.", "error");
+      return persist(`Created minor outline for ${studentId}`, () => window.SignMeUpApi.createMinorOutline({
+        studentId,
+        minorId: minor.id,
+      }, session.token));
+    }
+    if (!outline) return showToast("No minor outline exists for this student.", "error");
+    if (action === "add") {
+      if (!courseId) return showToast("Select a course to add.", "error");
+      return persist(`Added ${courseId} to the minor outline`, () => window.SignMeUpApi.addMinorOutlineEntry({
+        outlineId: outline.id,
+        courseId,
+      }, session.token));
+    }
+    if (action === "status") {
+      return persist(`Updated minor outline for ${studentId}`, () => window.SignMeUpApi.updateMinorOutlineEntry(
+        outline.id,
+        courseId,
+        value,
+        session.token,
+      ));
+    }
+    if (action === "approve") {
+      return persist(`Approved minor outline for ${studentId}`, () => window.SignMeUpApi.approveMinorOutline(
+        outline.id,
+        session.token,
+      ));
+    }
+  }
+
   function csvCell(value) {
     let text = String(value ?? "");
     if (/^[=+\-@]/.test(text)) text = `'${text}`;
@@ -1171,6 +1328,9 @@ function renderContextHelp() {
     if (kind === "major-student") ui.majorStudent = target.value;
     if (kind === "major-report") ui.majorReport = target.value;
     if (kind === "outline-status") updateOutline("status", target.dataset.course, target.value);
+    if (kind === "minor-outline-student") ui.minorOutlineStudent = target.value;
+    if (kind === "minor-outline-course") ui.minorOutlineCourse = target.value;
+    if (kind === "minor-outline-status") updateMinorOutline("status", target.dataset.course, target.value);
     if (kind === "new-user-role") ui.userForm.role = target.value;
     if (kind === "course-department") ui.courseForm.departmentCode = target.value;
     if (kind === "course-level") ui.courseForm.courseLevel = target.value;
@@ -1428,6 +1588,16 @@ root.addEventListener("focusin", (event) => {
     } else if (action === "outline-approve") {
       await updateOutline("approve");
       return;
+    } else if (action === "minor-outline-create") {
+      await updateMinorOutline("create");
+      return;
+    } else if (action === "minor-outline-add") {
+      const saved = await updateMinorOutline("add", ui.minorOutlineCourse);
+      if (saved) ui.minorOutlineCourse = "";
+      return;
+    } else if (action === "minor-outline-approve") {
+      await updateMinorOutline("approve");
+      return;
     }
     else if (action === "open-record-report") ui.showRecordReport = true;
     else if (action === "open-grade-sheet") ui.showGradeSheet = true;
@@ -1477,6 +1647,12 @@ root.addEventListener("focusin", (event) => {
       if (!window.confirm(`Remove course ${target.dataset.key2} from this approved outline? The change will remain in outline history.`)) return;
       await persist(`Removed course ${target.dataset.key2} from the outline`, () =>
         window.SignMeUpApi.deleteOutlineEntry(target.dataset.key1, target.dataset.key2, session.token),
+      );
+      return;
+    } else if (action === "delete-minor-outline-entry") {
+      if (!window.confirm(`Remove course ${target.dataset.key2} from this minor outline? The change will remain in outline history.`)) return;
+      await persist(`Removed course ${target.dataset.key2} from the minor outline`, () =>
+        window.SignMeUpApi.deleteMinorOutlineEntry(target.dataset.key1, target.dataset.key2, session.token),
       );
       return;
     } else if (action === "delete-grade") {

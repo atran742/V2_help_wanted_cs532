@@ -61,7 +61,7 @@ The app loads data using authenticated GET requests and persists supported chang
 
 - Students: `/api/students` (`/students` remains as an alias), `/api/student-notes`, `/api/transcripts`, `/api/transfer-courses`
 - Registration: `/api/departments`, `/api/courses`, `/api/prerequisites`, `/api/classes`, `/api/enrollments`
-- Majors and minors: `/api/majors`, `/api/major-courses`, `/api/minors`, `/api/minor-courses`, `/api/major-advisors`, `/api/approved-outlines`, `/api/outline-entries`, `/api/outline-history`
+- Majors and minors: `/api/majors`, `/api/major-courses`, `/api/minors`, `/api/minor-courses`, `/api/major-advisors`, `/api/department-advisors`, `/api/approved-outlines`, `/api/outline-entries`, `/api/outline-history`, `/api/approved-minor-outlines`, `/api/minor-outline-entries`, `/api/minor-outline-history`
 - Faculty: `/api/faculty`, `/api/faculty-teaching-departments`, `/api/qualified-faculty`
 - Grades: `/api/grades`, `/api/course-comments`
 - System: `/api/audit`
@@ -72,13 +72,14 @@ Supported writes:
 
 - Admin-only `POST /api/courses` adds a catalog course; `POST /api/classes` adds a scheduled offering for an existing course. Schedule numbers are assigned automatically by a database sequence.
 - Admin-only `POST /api/faculty` creates a faculty directory profile, and `PUT /api/faculty/:facultyId` updates an existing profile.
-- Admin-only `POST /api/departments`, `/api/prerequisites`, `/api/majors`, `/api/major-courses`, `/api/minors`, `/api/minor-courses`, `/api/major-advisors`, `/api/faculty`, `/api/faculty-teaching-departments`, `/api/qualified-faculty`, `/api/transcripts`, and `/api/transfer-courses` power the Academic Setup screen.
-- Admin-only `DELETE /api/admin-records/:recordType` removes supported catalog, relationship, transcript, transfer-credit, course-offering, and account rows. Deletions are blocked when dependent records exist; supported types include `department`, `prerequisite`, `major`, `major-course`, `minor`, `minor-course`, `major-advisor`, `faculty`, `faculty-teaching-department`, `qualified-faculty`, `transcript`, `transfer-credit`, `course`, `class`, and `authorized-user`.
+- Admin-only `POST /api/departments`, `/api/prerequisites`, `/api/majors`, `/api/major-courses`, `/api/minors`, `/api/minor-courses`, `/api/major-advisors`, `/api/department-advisors`, `/api/faculty`, `/api/faculty-teaching-departments`, `/api/qualified-faculty`, `/api/transcripts`, and `/api/transfer-courses` power the Academic Setup screen.
+- Admin-only `DELETE /api/admin-records/:recordType` removes supported catalog, relationship, transcript, transfer-credit, course-offering, and account rows. Deletions are blocked when dependent records exist; supported types include `department`, `prerequisite`, `major`, `major-course`, `minor`, `minor-course`, `major-advisor`, `department-advisor`, `faculty`, `faculty-teaching-department`, `qualified-faculty`, `transcript`, `transfer-credit`, `course`, `class`, and `authorized-user`.
 - `PUT /api/students/:studentId` updates student name parts (first and last required, middle optional) and record details; only admins and advisors may edit student records. `POST /api/students/:studentId/notes`
 - `POST /api/enrollments`; `DELETE /api/enrollments/:studentId/:classId`
 - `POST /api/approved-outlines`; `PUT /api/approved-outlines/:outlineId/approve`
 - `POST /api/outline-entries`; `PUT` and `DELETE /api/outline-entries/:outlineId/:courseId` (deletion is recorded in outline history)
 - `GET /api/approved-outlines` includes the approver's display name as `ApprovedByName`, falling back to the username when name parts are unavailable.
+- Minor outlines use `POST /api/approved-minor-outlines`, `POST /api/minor-outline-entries`, `PUT` and `DELETE /api/minor-outline-entries/:outlineId/:courseId`, and `PUT /api/approved-minor-outlines/:outlineId/approve`. Advisors can manage only minors in their assigned departments and only for students declared in that minor; students can read only their own minor outline. Department assignments are administered through Academic Setup.
 - `PUT /api/grades/:classId/:studentId`; `PUT /api/course-comments/:classId`
 - `DELETE /api/grades/:classId/:studentId` clears a saved grade without dropping the student's enrollment.
 - `POST /api/authorizedusers/create`; `PUT /api/authorizedusers/:accountNumber/password`; `DELETE /api/authorizedusers/:accountNumber`

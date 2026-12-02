@@ -17,9 +17,13 @@
     minors: "/api/minors",
     minorCourses: "/api/minor-courses",
     majorAdvisors: "/api/major-advisors",
+    departmentAdvisors: "/api/department-advisors",
     approvedOutlines: "/api/approved-outlines",
     outlineEntries: "/api/outline-entries",
     outlineHistory: "/api/outline-history",
+    approvedMinorOutlines: "/api/approved-minor-outlines",
+    minorOutlineEntries: "/api/minor-outline-entries",
+    minorOutlineHistory: "/api/minor-outline-history",
     faculty: "/api/faculty",
     facultyTeachingDepartments: "/api/faculty-teaching-departments",
     qualifiedFaculty: "/api/qualified-faculty",
@@ -248,6 +252,50 @@
         });
       }
     }
+    const minorOutlines = {};
+    for (const row of data.approvedMinorOutlines) {
+      minorOutlines[id(row.StudentID)] = {
+        id: id(row.OutlineID),
+        minorId: id(row.MinorID),
+        entries: [],
+        approvedBy: id(row.ApprovedBy),
+        approvedByName: row.ApprovedByName || "",
+        lastApproved: row.LastApproved,
+        history: [],
+      };
+    }
+    const minorOutlineById = Object.fromEntries(
+      Object.values(minorOutlines).map((outline) => [outline.id, outline]),
+    );
+    for (const row of data.minorOutlineEntries) {
+      const outline = minorOutlineById[id(row.OutlineID)];
+      if (outline) {
+        outline.entries.push({
+          courseId: id(row.CourseID),
+          status: row.Status,
+          statusDate: row.StatusDate,
+          approvedBy: outline.approvedBy,
+        });
+      }
+    }
+    for (const row of data.minorOutlineHistory) {
+      const outline = minorOutlineById[id(row.OutlineID)];
+      if (outline) {
+        outline.history.push({
+          courseId: id(row.CourseID),
+          action: row.Action,
+          from: row.PreviousStatus,
+          to: row.NewStatus,
+          changedBy: id(row.ChangedBy),
+          changedAt: row.ChangedAt,
+        });
+      }
+    }
+    const departmentAdvisors = data.departmentAdvisors.map((row) => ({
+      departmentCode: id(row.DepartmentCode),
+      employeeNumber: id(row.EmployeeNumber),
+      advisorName: row.AdvisorName || "",
+    }));
     const students = data.students.map((row) => {
       const studentId = id(row.StudentID);
       const completedCourses = (transcriptByStudent[studentId] || []).map((item) => ({
@@ -353,6 +401,8 @@
       majors,
       minors,
       outlines,
+      minorOutlines,
+      departmentAdvisors,
       faculty,
       grades,
       auditLog: data.audit.map((row) => ({
@@ -427,6 +477,11 @@
       body,
     }),
     addMajorAdvisor: (body, token) => request("/api/major-advisors", {
+      method: "POST",
+      token,
+      body,
+    }),
+    addDepartmentAdvisor: (body, token) => request("/api/department-advisors", {
       method: "POST",
       token,
       body,
@@ -513,6 +568,28 @@
     ),
     approveOutline: (outlineId, token) => request(
       `/api/approved-outlines/${encodeURIComponent(outlineId)}/approve`,
+      { method: "PUT", token, body: {} },
+    ),
+    createMinorOutline: (body, token) => request("/api/approved-minor-outlines", {
+      method: "POST",
+      token,
+      body,
+    }),
+    addMinorOutlineEntry: (body, token) => request("/api/minor-outline-entries", {
+      method: "POST",
+      token,
+      body,
+    }),
+    updateMinorOutlineEntry: (outlineId, courseId, status, token) => request(
+      `/api/minor-outline-entries/${encodeURIComponent(outlineId)}/${encodeURIComponent(courseId)}`,
+      { method: "PUT", token, body: { status } },
+    ),
+    deleteMinorOutlineEntry: (outlineId, courseId, token) => request(
+      `/api/minor-outline-entries/${encodeURIComponent(outlineId)}/${encodeURIComponent(courseId)}`,
+      { method: "DELETE", token },
+    ),
+    approveMinorOutline: (outlineId, token) => request(
+      `/api/approved-minor-outlines/${encodeURIComponent(outlineId)}/approve`,
       { method: "PUT", token, body: {} },
     ),
     saveGrade: (classId, studentId, body, token) => request(

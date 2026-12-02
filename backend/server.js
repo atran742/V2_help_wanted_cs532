@@ -70,7 +70,7 @@ function validateCredentials(body) {
   const identifier = clean(body?.username || body?.redId || body?.email);
   const password = typeof body?.password === "string" ? body.password : "";
   if (!identifier || identifier.length > 320 || password.length < 8) {
-    return { error: "A user ID/email and a password of at least 8 characters are required." };
+    return { error: "An email and a password of at least 8 characters are required." };
   }
   return { identifier, password };
 }
@@ -185,10 +185,11 @@ const adminDeleteSpecs = {
     dependents: `SELECT 1 FROM reg."Course" WHERE "DepartmentCode" = $1
       UNION ALL SELECT 1 FROM major."Major" WHERE "DepartmentCode" = $1
       UNION ALL SELECT 1 FROM major."Minor" WHERE "DepartmentCode" = $1
+      UNION ALL SELECT 1 FROM major."DepartmentAdvisor" WHERE "DepartmentCode" = $1
       UNION ALL SELECT 1 FROM fci."Faculty" WHERE "AssignedDepartment" = $1
       UNION ALL SELECT 1 FROM fci."FacultyTeachingDepartment" WHERE "DepartmentCode" = $1
       UNION ALL SELECT 1 FROM er."Student" WHERE lower(btrim("Major")) = lower($1) OR lower(btrim(COALESCE("Minor", ''))) = lower($1) LIMIT 1`,
-    dependentMessage: "Cannot delete this department because courses, programs, or faculty assignments still use it.",
+    dependentMessage: "Cannot delete this department because courses, programs, or advisor/faculty assignments still use it.",
     delete: `DELETE FROM reg."Department" WHERE "DepartmentCode" = $1 RETURNING *`,
   },
   prerequisite: {
@@ -221,6 +222,7 @@ const adminDeleteSpecs = {
     keyTypes: ["text"],
     lock: `SELECT "MinorID" FROM major."Minor" WHERE "MinorID" = $1 FOR UPDATE`,
     dependents: `SELECT 1 FROM major."MinorCourse" WHERE "MinorID" = $1
+      UNION ALL SELECT 1 FROM major."ApprovedMinorOutline" WHERE "MinorID" = $1
       UNION ALL SELECT 1 FROM er."Student"
        WHERE lower(btrim(COALESCE("Minor", ''))) = lower($1)
           OR lower(btrim(COALESCE("Minor", ''))) = (SELECT lower(btrim("MinorTitle")) FROM major."Minor" WHERE "MinorID" = $1) LIMIT 1`,
@@ -238,6 +240,14 @@ const adminDeleteSpecs = {
     keyTypes: ["text", "integer"],
     lock: `SELECT "MajorID" FROM major."MajorAdvisor" WHERE "MajorID" = $1 AND "EmployeeNumber" = $2 FOR UPDATE`,
     delete: `DELETE FROM major."MajorAdvisor" WHERE "MajorID" = $1 AND "EmployeeNumber" = $2 RETURNING *`,
+  },
+  "department-advisor": {
+    entity: "department advisor assignment",
+    keyTypes: ["text", "integer"],
+    lock: `SELECT "DepartmentCode" FROM major."DepartmentAdvisor"
+      WHERE "DepartmentCode" = $1 AND "EmployeeNumber" = $2 FOR UPDATE`,
+    delete: `DELETE FROM major."DepartmentAdvisor"
+      WHERE "DepartmentCode" = $1 AND "EmployeeNumber" = $2 RETURNING *`,
   },
   faculty: {
     entity: "faculty profile",
@@ -495,6 +505,115 @@ for (const [path, query, resource] of getEndpoints) {
   registerGetEndpoint(path, query, resource);
 }
 
+function minorOutlineReadFilter(auth, outlineAlias = "outline", minorAlias = "minor") {
+  if (auth.role === "admin") return { sql: "TRUE", values: [] };
+  if (auth.role === "advisor") {
+    return {
+      sql: `EXISTS (
+        SELECT 1 FROM major."DepartmentAdvisor" AS departmentAdvisor
+        WHERE departmentAdvisor."DepartmentCode" = ${minorAlias}."DepartmentCode"
+          AND departmentAdvisor."EmployeeNumber" = $1
+      )`,
+      values: [auth.accountNumber],
+    };
+  }
+  if (auth.role === "student") {
+    return { sql: `${outlineAlias}."StudentID" = $1`, values: [auth.studentId || -1] };
+  }
+  return { sql: "FALSE", values: [] };
+}
+
+app.get("/api/department-advisors", requireAuth(), async (req, res) => {
+  try {
+    const filter = req.auth.role === "admin"
+      ? { sql: "TRUE", values: [] }
+      : req.auth.role === "advisor"
+        ? { sql: 'advisor."EmployeeNumber" = $1', values: [req.auth.accountNumber] }
+        : { sql: "FALSE", values: [] };
+    const result = await pool.query(
+      `SELECT advisor."DepartmentCode", advisor."EmployeeNumber",
+              COALESCE(
+                NULLIF(BTRIM(CONCAT_WS(' ', account."FirstName", account."MiddleName", account."LastName")), ''),
+                NULLIF(BTRIM(account."UserName"), ''),
+                SPLIT_PART(account."Email", '@', 1)
+              ) AS "AdvisorName"
+       FROM major."DepartmentAdvisor" AS advisor
+       JOIN signmeup."AuthorizedUser" AS account
+         ON account."AccountNumber" = advisor."EmployeeNumber"
+       WHERE ${filter.sql}
+       ORDER BY advisor."DepartmentCode", advisor."EmployeeNumber"`,
+      filter.values,
+    );
+    res.status(200).json(result.rows);
+  } catch (error) {
+    console.error("Failed to retrieve department advisors", error);
+    res.status(500).json({ error: "Could not retrieve department advisors." });
+  }
+});
+
+app.get("/api/approved-minor-outlines", requireAuth(), async (req, res) => {
+  try {
+    const filter = minorOutlineReadFilter(req.auth);
+    const result = await pool.query(
+      `SELECT outline.*,
+              COALESCE(
+                NULLIF(BTRIM(CONCAT_WS(' ', account."FirstName", account."MiddleName", account."LastName")), ''),
+                NULLIF(BTRIM(account."UserName"), ''),
+                SPLIT_PART(account."Email", '@', 1)
+              ) AS "ApprovedByName"
+       FROM major."ApprovedMinorOutline" AS outline
+       JOIN major."Minor" AS minor ON minor."MinorID" = outline."MinorID"
+       LEFT JOIN signmeup."AuthorizedUser" AS account
+         ON account."AccountNumber" = outline."ApprovedBy"
+       WHERE ${filter.sql}
+       ORDER BY outline."StudentID", outline."OutlineID"`,
+      filter.values,
+    );
+    res.status(200).json(result.rows);
+  } catch (error) {
+    console.error("Failed to retrieve approved minor outlines", error);
+    res.status(500).json({ error: "Could not retrieve approved minor outlines." });
+  }
+});
+
+app.get("/api/minor-outline-entries", requireAuth(), async (req, res) => {
+  try {
+    const filter = minorOutlineReadFilter(req.auth);
+    const result = await pool.query(
+      `SELECT entry.*
+       FROM major."MinorOutlineEntry" AS entry
+       JOIN major."ApprovedMinorOutline" AS outline ON outline."OutlineID" = entry."OutlineID"
+       JOIN major."Minor" AS minor ON minor."MinorID" = outline."MinorID"
+       WHERE ${filter.sql}
+       ORDER BY entry."OutlineID", entry."CourseID"`,
+      filter.values,
+    );
+    res.status(200).json(result.rows);
+  } catch (error) {
+    console.error("Failed to retrieve minor outline entries", error);
+    res.status(500).json({ error: "Could not retrieve minor outline entries." });
+  }
+});
+
+app.get("/api/minor-outline-history", requireAuth(), async (req, res) => {
+  try {
+    const filter = minorOutlineReadFilter(req.auth);
+    const result = await pool.query(
+      `SELECT history.*
+       FROM major."MinorOutlineHistory" AS history
+       JOIN major."ApprovedMinorOutline" AS outline ON outline."OutlineID" = history."OutlineID"
+       JOIN major."Minor" AS minor ON minor."MinorID" = outline."MinorID"
+       WHERE ${filter.sql}
+       ORDER BY history."OutlineID", history."ChangedAt"`,
+      filter.values,
+    );
+    res.status(200).json(result.rows);
+  } catch (error) {
+    console.error("Failed to retrieve minor outline history", error);
+    res.status(500).json({ error: "Could not retrieve minor outline history." });
+  }
+});
+
 app.post("/api/courses", requireAuth("admin"), async (req, res) => {
   const courseNumber = clean(req.body?.courseNumber);
   const units = positiveInteger(req.body?.units);
@@ -729,6 +848,34 @@ app.post("/api/major-advisors", requireAuth("admin"), async (req, res) => {
     `INSERT INTO major."MajorAdvisor" ("MajorID", "EmployeeNumber")
      VALUES ($1, $2) RETURNING *`,
     [majorId, employeeNumber],
+  );
+});
+
+app.post("/api/department-advisors", requireAuth("admin"), async (req, res) => {
+  const departmentCode = recordId(req.body?.departmentCode);
+  const employeeNumber = positiveInteger(req.body?.employeeNumber);
+  if (!departmentCode || !employeeNumber) {
+    return res.status(400).json({ error: "Choose a department and an advisor account." });
+  }
+  try {
+    const account = await pool.query(
+      `SELECT "AccountType" FROM signmeup."AuthorizedUser" WHERE "AccountNumber" = $1`,
+      [employeeNumber],
+    );
+    if (!account.rowCount || normalizeRole(account.rows[0].AccountType) !== "advisor") {
+      return res.status(400).json({ error: "The selected account must have the advisor role." });
+    }
+  } catch (error) {
+    return databaseError(res, "department advisor", error);
+  }
+  return createAdminRecord(
+    req,
+    res,
+    "department advisor",
+    `Assigned advisor ${employeeNumber} to department ${departmentCode}`,
+    `INSERT INTO major."DepartmentAdvisor" ("DepartmentCode", "EmployeeNumber")
+     VALUES ($1, $2) RETURNING *`,
+    [departmentCode, employeeNumber],
   );
 });
 
@@ -1389,6 +1536,300 @@ app.put("/api/approved-outlines/:outlineId/approve", requireAuth("admin", "advis
   }
 });
 
+async function canManageMinorDepartment(client, auth, departmentCode) {
+  if (auth.role === "admin") return true;
+  const result = await client.query(
+    `SELECT 1 FROM major."DepartmentAdvisor"
+     WHERE "DepartmentCode" = $1 AND "EmployeeNumber" = $2`,
+    [departmentCode, auth.accountNumber],
+  );
+  return result.rowCount > 0;
+}
+
+async function canManageMinorOutline(client, auth, outlineId) {
+  const result = await client.query(
+    `SELECT outline."MinorID", minor."DepartmentCode"
+     FROM major."ApprovedMinorOutline" AS outline
+     JOIN major."Minor" AS minor ON minor."MinorID" = outline."MinorID"
+     WHERE outline."OutlineID" = $1`,
+    [outlineId],
+  );
+  const outline = result.rows[0];
+  if (!outline) return { exists: false, allowed: false };
+  return {
+    exists: true,
+    allowed: await canManageMinorDepartment(client, auth, outline.DepartmentCode),
+    minorId: outline.MinorID,
+  };
+}
+
+function isDeclaredMinor(declaredMinor, minor, departmentMinorCount, matchingTitleCount) {
+  const declared = clean(declaredMinor).toLowerCase();
+  if (!declared) return false;
+  if (clean(minor.MinorID).toLowerCase() === declared) return true;
+  if (clean(minor.MinorTitle).toLowerCase() === declared && matchingTitleCount === 1) return true;
+  return clean(minor.DepartmentCode).toLowerCase() === declared && departmentMinorCount === 1;
+}
+
+app.post("/api/approved-minor-outlines", requireAuth("admin", "advisor"), async (req, res) => {
+  const studentId = positiveInteger(req.body?.studentId);
+  const minorId = recordId(req.body?.minorId);
+  if (!studentId || !minorId) {
+    return res.status(400).json({ error: "Student and minor IDs are required." });
+  }
+  try {
+    const outline = await withTransaction(async (client) => {
+      const studentResult = await client.query(
+        `SELECT "Minor" FROM er."Student" WHERE "StudentID" = $1 FOR UPDATE`,
+        [studentId],
+      );
+      if (!studentResult.rowCount) {
+        const error = new Error("Student not found.");
+        error.status = 404;
+        throw error;
+      }
+      const minorResult = await client.query(
+        `SELECT "MinorID", "MinorTitle", "DepartmentCode"
+         FROM major."Minor" WHERE "MinorID" = $1`,
+        [minorId],
+      );
+      if (!minorResult.rowCount) {
+        const error = new Error("Minor not found.");
+        error.status = 404;
+        throw error;
+      }
+      const minor = minorResult.rows[0];
+      const departmentMinorCount = await client.query(
+        `SELECT COUNT(*) AS count FROM major."Minor" WHERE "DepartmentCode" = $1`,
+        [minor.DepartmentCode],
+      );
+      const matchingTitleCount = await client.query(
+        `SELECT COUNT(*) AS count FROM major."Minor"
+         WHERE lower(btrim("MinorTitle")) = lower(btrim($1))`,
+        [minor.MinorTitle],
+      );
+      if (!isDeclaredMinor(
+        studentResult.rows[0].Minor,
+        minor,
+        Number(departmentMinorCount.rows[0].count),
+        Number(matchingTitleCount.rows[0].count),
+      )) {
+        const error = new Error("The student must be declared in this minor before an outline can be created.");
+        error.status = 409;
+        throw error;
+      }
+      if (!(await canManageMinorDepartment(client, req.auth, minor.DepartmentCode))) {
+        const error = new Error("You are not assigned to this minor's department.");
+        error.status = 403;
+        throw error;
+      }
+      const existing = await client.query(
+        `SELECT 1 FROM major."ApprovedMinorOutline" WHERE "StudentID" = $1 LIMIT 1`,
+        [studentId],
+      );
+      if (existing.rowCount) {
+        const error = new Error("This student already has a minor outline.");
+        error.status = 409;
+        throw error;
+      }
+      const result = await client.query(
+        `INSERT INTO major."ApprovedMinorOutline" ("StudentID", "MinorID", "ApprovedBy")
+         VALUES ($1, $2, $3) RETURNING *`,
+        [studentId, minorId, req.auth.accountNumber],
+      );
+      await recordAudit(client, req.auth, `Created minor outline for student ${studentId}`);
+      return result.rows[0];
+    });
+    res.status(201).json(outline);
+  } catch (error) {
+    if (error.status) return res.status(error.status).json({ error: error.message });
+    databaseError(res, "approved minor outline", error);
+  }
+});
+
+app.post("/api/minor-outline-entries", requireAuth("admin", "advisor"), async (req, res) => {
+  const outlineId = positiveInteger(req.body?.outlineId);
+  const courseId = recordId(req.body?.courseId);
+  const status = clean(req.body?.status) || "approved";
+  if (!outlineId || !courseId || !["approved", "dropped", "waived"].includes(status)) {
+    return res.status(400).json({ error: "A valid outline, course, and status are required." });
+  }
+  try {
+    const entry = await withTransaction(async (client) => {
+      const access = await canManageMinorOutline(client, req.auth, outlineId);
+      if (!access.exists) {
+        const error = new Error("Minor outline not found.");
+        error.status = 404;
+        throw error;
+      }
+      if (!access.allowed) {
+        const error = new Error("You are not authorized to update this minor outline.");
+        error.status = 403;
+        throw error;
+      }
+      const requirement = await client.query(
+        `SELECT 1 FROM major."MinorCourse"
+         WHERE "MinorID" = $1 AND "CourseID" = $2`,
+        [access.minorId, courseId],
+      );
+      if (!requirement.rowCount) {
+        const error = new Error("Choose a course listed in this minor's requirements.");
+        error.status = 400;
+        throw error;
+      }
+      const result = await client.query(
+        `INSERT INTO major."MinorOutlineEntry" ("OutlineID", "CourseID", "Status")
+         VALUES ($1, $2, $3) RETURNING *`,
+        [outlineId, courseId, status],
+      );
+      await client.query(
+        `INSERT INTO major."MinorOutlineHistory"
+           ("OutlineID", "CourseID", "Action", "PreviousStatus", "NewStatus", "ChangedBy")
+         VALUES ($1, $2, 'course_added', NULL, $3, $4)`,
+        [outlineId, courseId, status, req.auth.accountNumber],
+      );
+      await recordAudit(client, req.auth, `Added course ${courseId} to minor outline ${outlineId}`);
+      return result.rows[0];
+    });
+    res.status(201).json(entry);
+  } catch (error) {
+    if (error.status) return res.status(error.status).json({ error: error.message });
+    databaseError(res, "minor outline entry", error);
+  }
+});
+
+app.put("/api/minor-outline-entries/:outlineId/:courseId", requireAuth("admin", "advisor"), async (req, res) => {
+  const outlineId = positiveInteger(req.params.outlineId);
+  const courseId = recordId(req.params.courseId);
+  const status = clean(req.body?.status);
+  if (!outlineId || !courseId || !["approved", "dropped", "waived"].includes(status)) {
+    return res.status(400).json({ error: "A valid outline, course, and status are required." });
+  }
+  try {
+    const entry = await withTransaction(async (client) => {
+      const access = await canManageMinorOutline(client, req.auth, outlineId);
+      if (!access.exists) {
+        const error = new Error("Minor outline not found.");
+        error.status = 404;
+        throw error;
+      }
+      if (!access.allowed) {
+        const error = new Error("You are not authorized to update this minor outline.");
+        error.status = 403;
+        throw error;
+      }
+      const current = await client.query(
+        `SELECT "Status" FROM major."MinorOutlineEntry"
+         WHERE "OutlineID" = $1 AND "CourseID" = $2 FOR UPDATE`,
+        [outlineId, courseId],
+      );
+      if (!current.rowCount) {
+        const error = new Error("Minor outline entry not found.");
+        error.status = 404;
+        throw error;
+      }
+      if (current.rows[0].Status === status) return current.rows[0];
+      const result = await client.query(
+        `UPDATE major."MinorOutlineEntry" SET "Status" = $1, "StatusDate" = now()
+         WHERE "OutlineID" = $2 AND "CourseID" = $3 RETURNING *`,
+        [status, outlineId, courseId],
+      );
+      await client.query(
+        `INSERT INTO major."MinorOutlineHistory"
+           ("OutlineID", "CourseID", "Action", "PreviousStatus", "NewStatus", "ChangedBy")
+         VALUES ($1, $2, 'status_changed', $3, $4, $5)`,
+        [outlineId, courseId, current.rows[0].Status, status, req.auth.accountNumber],
+      );
+      await recordAudit(client, req.auth, `Changed minor outline course ${courseId} to ${status}`);
+      return result.rows[0];
+    });
+    res.status(200).json(entry);
+  } catch (error) {
+    if (error.status) return res.status(error.status).json({ error: error.message });
+    databaseError(res, "minor outline entry", error);
+  }
+});
+
+app.delete("/api/minor-outline-entries/:outlineId/:courseId", requireAuth("admin", "advisor"), async (req, res) => {
+  const outlineId = positiveInteger(req.params.outlineId);
+  const courseId = recordId(req.params.courseId);
+  if (!outlineId || !courseId) {
+    return res.status(400).json({ error: "A valid outline and course are required." });
+  }
+  try {
+    const deleted = await withTransaction(async (client) => {
+      const access = await canManageMinorOutline(client, req.auth, outlineId);
+      if (!access.exists) {
+        const error = new Error("Minor outline not found.");
+        error.status = 404;
+        throw error;
+      }
+      if (!access.allowed) {
+        const error = new Error("You are not authorized to update this minor outline.");
+        error.status = 403;
+        throw error;
+      }
+      const result = await client.query(
+        `DELETE FROM major."MinorOutlineEntry"
+         WHERE "OutlineID" = $1 AND "CourseID" = $2 RETURNING *`,
+        [outlineId, courseId],
+      );
+      if (!result.rowCount) return null;
+      await client.query(
+        `INSERT INTO major."MinorOutlineHistory"
+           ("OutlineID", "CourseID", "Action", "PreviousStatus", "NewStatus", "ChangedBy")
+         VALUES ($1, $2, 'course_removed', $3, 'removed', $4)`,
+        [outlineId, courseId, result.rows[0].Status, req.auth.accountNumber],
+      );
+      await recordAudit(client, req.auth, `Removed course ${courseId} from minor outline ${outlineId}`);
+      return result.rows[0];
+    });
+    if (!deleted) return res.status(404).json({ error: "Minor outline entry not found." });
+    return res.status(200).json(deleted);
+  } catch (error) {
+    if (error.status) return res.status(error.status).json({ error: error.message });
+    return databaseError(res, "minor outline entry", error);
+  }
+});
+
+app.put("/api/approved-minor-outlines/:outlineId/approve", requireAuth("admin", "advisor"), async (req, res) => {
+  const outlineId = positiveInteger(req.params.outlineId);
+  if (!outlineId) return res.status(400).json({ error: "A valid outline ID is required." });
+  try {
+    const outline = await withTransaction(async (client) => {
+      const access = await canManageMinorOutline(client, req.auth, outlineId);
+      if (!access.exists) {
+        const error = new Error("Minor outline not found.");
+        error.status = 404;
+        throw error;
+      }
+      if (!access.allowed) {
+        const error = new Error("You are not authorized to approve this minor outline.");
+        error.status = 403;
+        throw error;
+      }
+      const result = await client.query(
+        `UPDATE major."ApprovedMinorOutline"
+         SET "ApprovedBy" = $1, "LastApproved" = now()
+         WHERE "OutlineID" = $2 RETURNING *`,
+        [req.auth.accountNumber, outlineId],
+      );
+      await client.query(
+        `INSERT INTO major."MinorOutlineHistory"
+           ("OutlineID", "CourseID", "Action", "PreviousStatus", "NewStatus", "ChangedBy")
+         VALUES ($1, NULL, 'outline_approved', NULL, 'approved', $2)`,
+        [outlineId, req.auth.accountNumber],
+      );
+      await recordAudit(client, req.auth, `Approved minor outline ${outlineId}`);
+      return result.rows[0];
+    });
+    res.status(200).json(outline);
+  } catch (error) {
+    if (error.status) return res.status(error.status).json({ error: error.message });
+    databaseError(res, "approved minor outline", error);
+  }
+});
+
 async function canEditClass(client, auth, classId, requireSemesterEnd = false) {
   const result = await client.query(
     `SELECT "InstructorEmployeeNumber", "SemesterEnd"
@@ -1644,11 +2085,11 @@ app.post("/api/authorizedusers/login", async (req, res) => {
     const user = result.rows[0];
     if (!user) {
       console.warn("Login rejected: no authorized-user account matched.");
-      return res.status(401).json({ error: "The user ID/email or password was not recognized." });
+      return res.status(401).json({ error: "The email or password was not recognized." });
     }
     if (!verifyPassword(credentials.password, user.PasswordHash)) {
       console.warn("Login rejected: password did not match the stored hash.");
-      return res.status(401).json({ error: "The user ID/email or password was not recognized." });
+      return res.status(401).json({ error: "The email or password was not recognized." });
     }
     const role = normalizeRole(user.AccountType);
     if (!VALID_ROLES.has(role)) {
