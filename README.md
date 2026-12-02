@@ -64,7 +64,9 @@ The app loads data using authenticated GET requests and persists supported chang
 - Majors and minors: `/api/majors`, `/api/major-courses`, `/api/minors`, `/api/minor-courses`, `/api/major-advisors`, `/api/approved-outlines`, `/api/outline-entries`, `/api/outline-history`
 - Faculty: `/api/faculty`, `/api/faculty-teaching-departments`, `/api/qualified-faculty`
 - Grades: `/api/grades`, `/api/course-comments`
-- System: `/api/audit`, `/api/subsystems`, `/api/subsystem-access`
+- System: `/api/audit`
+
+Letter-grade GPA points use A+/A/A- = 4.0, B+ = 3.7, B = 3.5, B- = 3.2, C+ = 2.7, C = 2.5, C- = 2.2, D+ = 1.7, D = 1.5, D- = 1.2, and F = 0. GPA is weighted by course units; credit/no credit and audit grades are excluded.
 
 Supported writes:
 

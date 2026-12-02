@@ -174,8 +174,6 @@ const adminDeleteSpecs = {
     entity: "authorized account",
     keyTypes: ["integer"],
     lock: `SELECT "AccountNumber" FROM signmeup."AuthorizedUser" WHERE "AccountNumber" = $1 FOR UPDATE`,
-    dependents: `SELECT 1 FROM signmeup."SubsystemAccess" WHERE "AccountNumber" = $1 LIMIT 1`,
-    dependentMessage: "Cannot delete this account while it has subsystem access assignments.",
     delete: `DELETE FROM signmeup."AuthorizedUser" WHERE "AccountNumber" = $1
       RETURNING "AccountNumber", "Email", "AccountType"`,
     invalidateSessions: true,
@@ -377,10 +375,14 @@ app.get("/health/database", async (_req, res) => {
 const getEndpoints = [
   [
     "/api/students",
-    'SELECT * FROM er."Student" ORDER BY "StudentID"',
+    'SELECT "StudentID", "FirstName", "MiddleName", "LastName", "Telephone", "Address", "DateOfBirth", "Major", "Minor", "GraduateAccepted" FROM er."Student" ORDER BY "StudentID"',
     "students",
   ],
-  ["/students", 'SELECT * FROM er."Student" ORDER BY "StudentID"', "students"],
+  [
+    "/students",
+    'SELECT "StudentID", "FirstName", "MiddleName", "LastName", "Telephone", "Address", "DateOfBirth", "Major", "Minor", "GraduateAccepted" FROM er."Student" ORDER BY "StudentID"',
+    "students",
+  ],
   [
     "/api/student-notes",
     'SELECT * FROM er."StudentNote" ORDER BY "StudentID", "CreateDate"',
@@ -486,19 +488,6 @@ const getEndpoints = [
     "/api/audit",
     'SELECT * FROM signmeup."TransactionAudit" ORDER BY "CreatedAt" DESC, "AuditID" DESC',
     "audit events",
-  ],
-  [
-    "/api/subsystems",
-    `SELECT "SubsystemID", "SubsystemID"::text AS "SubsystemCode",
-     "SubsystemID"::text AS "SubsystemName"
-     FROM signmeup."Subsystem" ORDER BY "SubsystemID"`,
-    "subsystems",
-  ],
-  [
-    "/api/subsystem-access",
-    `SELECT "AccountNumber" AS "EmployeeNumber", "SubsystemID"
-     FROM signmeup."SubsystemAccess" ORDER BY "AccountNumber", "SubsystemID"`,
-    "subsystem access",
   ],
 ];
 
@@ -937,12 +926,13 @@ app.put("/api/students/:studentId", requireAuth("admin", "advisor"), async (req,
     const student = await withTransaction(async (client) => {
       const result = await client.query(
         `UPDATE er."Student"
-         SET "Name" = $1, "FirstName" = $2, "MiddleName" = NULLIF($3, ''),
-             "LastName" = $4, "Telephone" = $5, "Address" = $6, "DateOfBirth" = $7,
-             "Major" = $8, "Minor" = $9, "GraduateAccepted" = $10
-         WHERE "StudentID" = $11 RETURNING *`,
+         SET "FirstName" = $1, "MiddleName" = NULLIF($2, ''),
+             "LastName" = $3, "Telephone" = $4, "Address" = $5, "DateOfBirth" = $6,
+             "Major" = $7, "Minor" = $8, "GraduateAccepted" = $9
+         WHERE "StudentID" = $10
+         RETURNING "StudentID", "FirstName", "MiddleName", "LastName", "Telephone",
+                   "Address", "DateOfBirth", "Major", "Minor", "GraduateAccepted"`,
         [
-          name,
           firstName,
           middleName,
           lastName,
@@ -1428,7 +1418,7 @@ app.put("/api/grades/:classId/:studentId", requireAuth("faculty", "admin"), asyn
   const grade = clean(req.body?.grade);
   const note = clean(req.body?.note);
   const validGrades = {
-    letter: ["A", "B", "C", "D", "F"],
+    letter: ["A+", "A", "A-", "B+", "B", "B-", "C+", "C", "C-", "D+", "D", "D-", "F"],
     "credit/no credit": ["CR", "NC"],
     audit: ["AU"],
   };
@@ -1610,12 +1600,12 @@ app.post("/api/authorizedusers/create", requireAuth("admin"), async (req, res) =
       if (accountType === "student") {
         const studentResult = await client.query(
           `INSERT INTO er."Student"
-             ("Name", "FirstName", "MiddleName", "LastName",
+             ("FirstName", "MiddleName", "LastName",
               "DateOfBirth", "Major", "Minor", "GraduateAccepted")
-           VALUES ($1, $2, NULLIF($3, ''), NULLIF($4, ''), $5, $6, $7, $8)
-           RETURNING *`,
+           VALUES ($1, NULLIF($2, ''), NULLIF($3, ''), $4, $5, $6, $7)
+             RETURNING "StudentID", "FirstName", "MiddleName", "LastName",
+                       "DateOfBirth", "Major", "Minor", "GraduateAccepted"`,
           [
-            name,
             firstName,
             middleName,
             lastName,

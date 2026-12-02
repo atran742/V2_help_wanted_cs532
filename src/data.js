@@ -404,7 +404,13 @@ function studentById(state, id) {
 }
 
 function gradePoints(grade) {
-  return { A: 4, B: 3, C: 2, D: 1, F: 0 }[grade] ?? null;
+  return {
+    "A+": 4, A: 4, "A-": 4,
+    "B+": 3.7, B: 3.5, "B-": 3.2,
+    "C+": 2.7, C: 2.5, "C-": 2.2,
+    "D+": 1.7, D: 1.5, "D-": 1.2,
+    F: 0,
+  }[grade] ?? null;
 }
 
 function calculateGpa(student) {

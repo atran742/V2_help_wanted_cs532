@@ -26,8 +26,6 @@
     grades: "/api/grades",
     courseComments: "/api/course-comments",
     audit: "/api/audit",
-    subsystems: "/api/subsystems",
-    subsystemAccess: "/api/subsystem-access",
     users: "/api/authorizedusers",
   };
 
@@ -288,7 +286,7 @@
         .filter(Boolean);
       return {
         id: studentId,
-        name: [row.FirstName, row.MiddleName, row.LastName].filter(Boolean).join(" ") || row.Name,
+        name: [row.FirstName, row.MiddleName, row.LastName].filter(Boolean).join(" "),
         firstName: row.FirstName || "",
         middleName: row.MiddleName || "",
         lastName: row.LastName || "",
@@ -335,8 +333,6 @@
         students: gradeRowsByCourse[courseId] || [],
       };
     }
-    const subsystemNames = Object.fromEntries(data.subsystems.map((row) => [id(row.SubsystemID), row.SubsystemCode]));
-    const accessByEmployee = rowsBy(data.subsystemAccess, "EmployeeNumber");
     const users = data.users.map((row) => ({
       id: id(row.EmployeeNumber),
       accountNumber: id(row.AccountNumber),
@@ -348,7 +344,6 @@
       lastName: row.LastName || "",
       role: normalizeRole(row.AccountType),
       title: row.JobTitle || row.AccountType,
-      access: (accessByEmployee[id(row.EmployeeNumber)] || []).map((item) => subsystemNames[id(item.SubsystemID)]).filter(Boolean),
     }));
     return {
       users,
