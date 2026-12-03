@@ -15,7 +15,7 @@ const DEMO_USERS = [
     name: "Dr. Jane Smith",
     role: "faculty",
     title: "Professor",
-    access: ["records", "registration", "faculty", "grades", "reports"],
+    access: ["registration", "faculty", "grades", "reports"],
   },
   {
     id: "U3001",
@@ -338,13 +338,13 @@ const NAV_ITEMS = [
     id: "registration",
     label: "Course Registration",
     icon: "＋",
-    roles: ["student", "faculty", "advisor", "admin"],
+    roles: ["student"],
   },
   {
     id: "records",
     label: "Student Records",
     icon: "▤",
-    roles: ["student", "faculty", "advisor", "admin"],
+    roles: ["student", "advisor", "admin"],
   },
   {
     id: "majors",
@@ -363,6 +363,18 @@ const NAV_ITEMS = [
     label: "Course Grades",
     icon: "✓",
     roles: ["faculty", "admin"],
+  },
+  {
+    id: "course-management",
+    label: "Course Management",
+    icon: "＋",
+    roles: ["admin"],
+  },
+  {
+    id: "academic-setup",
+    label: "Academic Setup",
+    icon: "⚙",
+    roles: ["admin"],
   },
   {
     id: "reports",
@@ -392,7 +404,13 @@ function studentById(state, id) {
 }
 
 function gradePoints(grade) {
-  return { A: 4, B: 3, C: 2, D: 1, F: 0 }[grade] ?? null;
+  return {
+    "A+": 4, A: 4, "A-": 4,
+    "B+": 3.7, B: 3.5, "B-": 3.2,
+    "C+": 2.7, C: 2.5, "C-": 2.2,
+    "D+": 1.7, D: 1.5, "D-": 1.2,
+    F: 0,
+  }[grade] ?? null;
 }
 
 function calculateGpa(student) {
@@ -435,16 +453,30 @@ function checkEligibility(
   );
   if (enrolledIds.has(course.id))
     reasons.push("The student is already registered for this course.");
-  if (course.seats <= 0) reasons.push("There are no seats available.");
+  if (!course.classId) {
+    reasons.push("There is no scheduled class offering for this course.");
+  } else if (course.seats <= 0) {
+    reasons.push("There are no seats available.");
+  }
   const missing = course.prerequisites.filter(
     (prerequisite) => !completedIds.has(prerequisite),
   );
   if (missing.length)
     reasons.push(`Missing prerequisite(s): ${missing.join(", ")}.`);
-  if (
-    course.level === "upper" &&
-    ![student.major, student.minor].includes(course.department)
-  ) {
+  const declaredMajorMatchesDepartment = [student.major, student.minor].some(
+    (declaredMajor) => {
+      const value = String(declaredMajor || "").trim().toLowerCase();
+      const catalogMajor = [...(state.majors || []), ...(state.minors || [])].find((major) =>
+        [major.id, major.title, major.department].some(
+          (candidate) => String(candidate || "").trim().toLowerCase() === value,
+        ),
+      );
+      const department = catalogMajor?.department || declaredMajor;
+      return String(department || "").trim().toLowerCase() ===
+        String(course.department || "").trim().toLowerCase();
+    },
+  );
+  if (course.level === "upper" && !declaredMajorMatchesDepartment) {
     reasons.push(
       "Upper-division courses are limited to the declared major or minor.",
     );
@@ -476,8 +508,8 @@ function checkEligibility(
   return { eligible: reasons.length === 0, reasons };
 }
 
-function getDemoUser(state, username, password) {
-  return state.users.find(
+function getDemoUser(username, password) {
+  return DEMO_USERS.find(
     (user) =>
       user.username.toLowerCase() === username.trim().toLowerCase() &&
       user.password === password,
