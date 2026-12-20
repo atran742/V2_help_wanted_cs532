@@ -8,8 +8,8 @@ Thumbs.db
 
 # enviorments
 *.pem
-.env
 
 # Dependencies
 node_modules/
 /venv/
+config.bat
