@@ -12,3 +12,4 @@ Thumbs.db
 # Dependencies
 node_modules/
 /venv/
+config.bat
